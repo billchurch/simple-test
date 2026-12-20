@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lantern Shift one-shot runs</title>
+<style>
+:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#13171d;color:#f4f5f7}
+main{width:min(54rem,calc(100% - 2rem));margin:3rem auto}
+h1{font-size:clamp(2.4rem,8vw,4.5rem);line-height:1;margin:0;letter-spacing:-.05em}
+a{color:#ffd28f}p{max-width:62ch}
+.table{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.7rem .6rem;border-bottom:1px solid #38434f;white-space:nowrap}
+thead th{color:#c7d0da;font-size:.85rem}
+</style>
+</head>
+<body><main>
+<h1>Lantern Shift</h1>
+<p>Nine standalone games from one prompt. Open a run and click <strong>Start</strong> to enable audio.</p>
+<p><a href="simple.html">Read the prompt and setup</a> · <a href="https://github.com/billchurch/simple-test">Browse the source</a></p>
+<div class="table" tabindex="0" role="region" aria-label="Game runs">
+<table>
+<thead><tr><th scope="col">Agent</th><th scope="col">Game</th><th scope="col">Wall time</th><th scope="col">Output tokens</th><th scope="col">Total tokens</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude Code / Sonnet 5.5</th><td><a href="claude/1/">Play run 1</a></td><td>64.36 s</td><td>10,361</td><td>26,611</td></tr>
+<tr><th scope="row">Claude Code / Sonnet 5.5</th><td><a href="claude/2/">Play run 2</a></td><td>73.72 s</td><td>11,776</td><td>29,425</td></tr>
+<tr><th scope="row">Claude Code / Sonnet 5.5</th><td><a href="claude/3/">Play run 3</a></td><td>62.03 s</td><td>10,231</td><td>26,419</td></tr>
+<tr><th scope="row">Codex / GPT-6.2 Sol</th><td><a href="codex/1/">Play run 1</a></td><td>181.19 s</td><td>8,091</td><td>139,984</td></tr>
+<tr><th scope="row">Codex / GPT-6.2 Sol</th><td><a href="codex/2/">Play run 2</a></td><td>155.38 s</td><td>6,852</td><td>115,751</td></tr>
+<tr><th scope="row">Codex / GPT-6.2 Sol</th><td><a href="codex/3/">Play run 3</a></td><td>162.84 s</td><td>7,690</td><td>131,794</td></tr>
+<tr><th scope="row">Pi / TensorFold Qwen4</th><td><a href="pi/1/">Play run 1</a></td><td>102.61 s</td><td>15,709</td><td>224,214</td></tr>
+<tr><th scope="row">Pi / TensorFold Qwen4</th><td><a href="pi/2/">Play run 2</a></td><td>67.86 s</td><td>6,752</td><td>17,219</td></tr>
+<tr><th scope="row">Pi / TensorFold Qwen4</th><td><a href="pi/3/">Play run 3</a></td><td>65.85 s</td><td>6,592</td><td>16,896</td></tr>
+</tbody></table></div>
+</main></body></html>

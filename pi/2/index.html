@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Lantern Shift</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      color: #eee;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 10px;
+      overflow: hidden;
+    }
+
+    .container {
+      max-width: 500px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    h1 {
+      text-align: center;
+      font-size: 2rem;
+      color: #ffd93d;
+      text-shadow: 0 2px 10px rgba(255, 217, 61, 0.3);
+      margin-bottom: 5px;
+    }
+
+    .stats {
+      display: flex;
+      justify-content: space-around;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 0.95rem;
+    }
+
+    .stat {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .stat-label {
+      color: #aaa;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+    }
+
+    .stat-value {
+      font-weight: bold;
+      font-size: 1.2rem;
+      color: #ffd93d;
+    }
+
+    .game-area {
+      display: flex;
+      gap: 15px;
+      align-items: flex-start;
+    }
+
+    canvas {
+      border: 3px solid #ffd93d;
+      border-radius: 8px;
+      background: #0f0f1e;
+      box-shadow: 0 4px 20px rgba(255, 217, 61, 0.2);
+      flex-shrink: 0;
+    }
+
+    .side-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+
+    .next-lantern {
+      background: rgba(255, 255, 255, 0.05);
+      padding: 12px;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .next-lantern-label {
+      font-size: 0.75rem;
+      color: #aaa;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    #nextCanvas {
+      border: 2px solid #444;
+      border-radius: 6px;
+      background: #1a1a2e;
+      display: block;
+      margin: 0 auto;
+    }
+
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    button {
+      background: linear-gradient(135deg, #ffd93d 0%, #f6a821 100%);
+      border: none;
+      color: #1a1a2e;
+      font-weight: bold;
+      font-size: 1rem;
+      padding: 12px 20px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: transform 0.1s, box-shadow 0.2s;
+      box-shadow: 0 2px 8px rgba(255, 217, 61, 0.3);
+    }
+
+    button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(255, 217, 61, 0.4);
+    }
+
+    button:active {
+      transform: translateY(0);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .touch-controls {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      max-width: 300px;
+      margin: 0 auto;
+    }
+
+    .touch-btn {
+      font-size: 1.5rem;
+      padding: 15px;
+      aspect-ratio: 1;
+    }
+
+    .touch-btn.empty {
+      visibility: hidden;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    @media (max-width: 600px) {
+      h1 { font-size: 1.5rem; }
+      .game-area { flex-direction: column; align-items: center; }
+      .side-panel { width: 100%; max-width: 300px; }
+      canvas { max-width: 100%; height: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🏮 Lantern Shift</h1>
+    
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Score</div>
+        <div class="stat-value" id="score">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Best Chain</div>
+        <div class="stat-value" id="bestChain">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Status</div>
+        <div class="stat-value" id="status">Ready</div>
+      </div>
+    </div>
+
+    <div class="game-area">
+      <canvas id="board" width="280" height="480"></canvas>
+      
+      <div class="side-panel">
+        <div class="next-lantern">
+          <div class="next-lantern-label">Next</div>
+          <canvas id="nextCanvas" width="60" height="60"></canvas>
+        </div>
+        
+        <div class="controls">
+          <button id="startBtn">Start</button>
+          <button id="pauseBtn" disabled>Pause</button>
+          <button id="restartBtn">Restart</button>
+          <button id="muteBtn">🔊 Sound</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="touch-controls hidden" id="touchControls">
+      <button class="touch-btn empty"></button>
+      <button class="touch-btn" id="downBtn">↓</button>
+      <button class="touch-btn empty"></button>
+      <button class="touch-btn" id="leftBtn">←</button>
+      <button class="touch-btn" id="hardDropBtn">⬇</button>
+      <button class="touch-btn" id="rightBtn">→</button>
+    </div>
+  </div>
+
+  <script>
+    // Constants
+    const COLS = 7;
+    const ROWS = 12;
+    const CELL_SIZE = 40;
+    const COLORS = ['red', 'blue', 'green', 'yellow', 'purple'];
+    const SYMBOLS = { red: '●', blue: '■', green: '▲', yellow: '◆', purple: '★' };
+
+    // Game state
+    let board = [];
+    let currentLantern = null;
+    let nextColor = null;
+    let score = 0;
+    let bestChain = 0;
+    let gameRunning = false;
+    let gamePaused = false;
+    let muted = false;
+    let dropInterval = null;
+    let audioContext = null;
+    let musicOscillator = null;
+    let musicGain = null;
+    let musicScheduled = false;
+
+    // Initialize audio context (deferred until user interaction)
+    function initAudio() {
+      if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioContext.state === 'suspended') {
+        audioContext.resume();
+      }
+    }
+
+    // FM synthesis for sounds
+    function playPlacementSound() {
+      if (muted || !audioContext) return;
+      
+      const modulator = audioContext.createOscillator();
+      const modulatorGain = audioContext.createGain();
+      const carrier = audioContext.createOscillator();
+      const carrierGain = audioContext.createGain();
+      
+      // Modulator: creates FM effect
+      modulator.frequency.value = 200;
+      modulator.type = 'sine';
+      modulatorGain.gain.value = 50;
+      
+      // Carrier: the actual sound
+      carrier.frequency.value = 440;
+      carrier.type = 'sine';
+      carrierGain.gain.value = 0.1;
+      
+      // Routing: modulator → modulatorGain → carrier frequency
+      modulator.connect(modulatorGain);
+      modulatorGain.connect(carrier.frequency);
+      
+      // Carrier → output
+      carrier.connect(carrierGain);
+      carrierGain.connect(audioContext.destination);
+      
+      // Envelope
+      const now = audioContext.currentTime;
+      carrierGain.gain.setValueAtTime(0, now);
+      carrierGain.gain.linearRampToValueAtTime(0.15, now + 0.01);
+      carrierGain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+      
+      modulator.start(now);
+      carrier.start(now);
+      modulator.stop(now + 0.1);
+      carrier.stop(now + 0.1);
+    }
+
+    function playClearSound(waveNum) {
+      if (muted || !audioContext) return;
+      
+      const modulator = audioContext.createOscillator();
+      const modulatorGain = audioContext.createGain();
+      const carrier = audioContext.createOscillator();
+      const carrierGain = audioContext.createGain();
+      
+      modulator.frequency.value = 300 + waveNum * 50;
+      modulator.type = 'sine';
+      modulatorGain.gain.value = 100 + waveNum * 20;
+      
+      carrier.frequency.value = 523.25 * Math.pow(1.05, waveNum);
+      carrier.type = 'sine';
+      carrierGain.gain.value = 0.1;
+      
+      modulator.connect(modulatorGain);
+      modulatorGain.connect(carrier.frequency);
+      
+      carrier.connect(carrierGain);
+      carrierGain.connect(audioContext.destination);
+      
+      const now = audioContext.currentTime;
+      carrierGain.gain.setValueAtTime(0, now);
+      carrierGain.gain.linearRampToValueAtTime(0.2, now + 0.02);
+      carrierGain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+      
+      modulator.start(now);
+      carrier.start(now);
+      modulator.stop(now + 0.2);
+      carrier.stop(now + 0.2);
+    }
+
+    // Background music loop
+    function startMusic() {
+      if (muted || !audioContext || musicScheduled) return;
+      
+      musicGain = audioContext.createGain();
+      musicGain.gain.value = 0.05;
+      musicGain.connect(audioContext.destination);
+      
+      const notes = [261.63, 293.66, 329.63, 349.23, 392.00]; // C, D, E, F, G
+      const tempo = 0.5;
+      const now = audioContext.currentTime;
+      let time = now;
+      
+      function scheduleNotes() {
+        for (let i = 0; i < 8; i++) {
+          const freq = notes[Math.floor(Math.random() * notes.length)];
+          
+          const modulator = audioContext.createOscillator();
+          const modulatorGain = audioContext.createGain();
+          const carrier = audioContext.createOscillator();
+          const carrierGain = audioContext.createGain();
+          
+          modulator.frequency.value = freq * 0.5;
+          modulator.type = 'sine';
+          modulatorGain.gain.value = freq * 0.3;
+          
+          carrier.frequency.value = freq;
+          carrier.type = 'sine';
+          
+          modulator.connect(modulatorGain);
+          modulatorGain.connect(carrier.frequency);
+          carrier.connect(carrierGain);
+          carrierGain.connect(musicGain);
+          
+          const noteTime = time + i * tempo;
+          carrierGain.gain.setValueAtTime(0, noteTime);
+          carrierGain.gain.linearRampToValueAtTime(0.3, noteTime + 0.05);
+          carrierGain.gain.exponentialRampToValueAtTime(0.01, noteTime + tempo - 0.1);
+          
+          modulator.start(noteTime);
+          carrier.start(noteTime);
+          modulator.stop(noteTime + tempo);
+          carrier.stop(noteTime + tempo);
+        }
+        
+        time += 8 * tempo;
+        if (!gamePaused) {
+          setTimeout(scheduleNotes, 3800);
+        }
+      }
+      
+      scheduleNotes();
+      musicScheduled = true;
+    }
+
+    function stopMusic() {
+      musicScheduled = false;
+      if (musicGain) {
+        musicGain.disconnect();
+        musicGain = null;
+      }
+    }
+
+    // Board utilities
+    function createEmptyBoard() {
+      return Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    }
+
+    function deepCopy(board) {
+      return board.map(row => [...row]);
+    }
+
+    // Core resolution logic (exposed for testing)
+    function resolveBoardInternal(board) {
+      let currentBoard = deepCopy(board);
+      let waves = [];
+      let totalScore = 0;
+      let waveNum = 1;
+      let changed = true;
+
+      while (changed) {
+        changed = false;
+        
+        // Find all connected groups of 4+ same color
+        const visited = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+        const groups = [];
+
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            if (currentBoard[r][c] && !visited[r][c]) {
+              // BFS to find connected group
+              const color = currentBoard[r][c];
+              const group = [];
+              const queue = [[r, c]];
+              visited[r][c] = true;
+
+              while (queue.length > 0) {
+                const [row, col] = queue.shift();
+                group.push([row, col]);
+
+                // Check 4 orthogonal neighbors
+                const neighbors = [
+                  [row - 1, col], [row + 1, col],
+                  [row, col - 1], [row, col + 1]
+                ];
+
+                for (const [nr, nc] of neighbors) {
+                  if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS &&
+                      !visited[nr][nc] && currentBoard[nr][nc] === color) {
+                    visited[nr][nc] = true;
+                    queue.push([nr, nc]);
+                  }
+                }
+              }
+
+              if (group.length >= 4) {
+                groups.push(group);
+              }
+            }
+          }
+        }
+
+        // Remove all groups simultaneously
+        if (groups.length > 0) {
+          const toRemove = new Set();
+          for (const group of groups) {
+            for (const [r, c] of group) {
+              toRemove.add(`${r},${c}`);
+            }
+          }
+
+          let removed = 0;
+          for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+              if (toRemove.has(`${r},${c}`)) {
+                currentBoard[r][c] = null;
+                removed++;
+              }
+            }
+          }
+
+          waves.push(removed);
+          totalScore += removed * 10 * waveNum;
+          waveNum++;
+          changed = true;
+
+          // Apply gravity: compact columns downward
+          for (let c = 0; c < COLS; c++) {
+            let writePos = ROWS - 1;
+            for (let r = ROWS - 1; r >= 0; r--) {
+              if (currentBoard[r][c] !== null) {
+                currentBoard[writePos][c] = currentBoard[r][c];
+                if (writePos !== r) {
+                  currentBoard[r][c] = null;
+                }
+                writePos--;
+              }
+            }
+            // Fill remaining with null
+            for (let r = writePos; r >= 0; r--) {
+              currentBoard[r][c] = null;
+            }
+          }
+        }
+      }
+
+      return { board: currentBoard, waves, score: totalScore };
+    }
+
+    // Expose for automated testing
+    window.lanternShift = {
+      resolveBoard: function(board) {
+        return resolveBoardInternal(board);
+      }
+    };
+
+    // Game logic
+    function spawnLantern() {
+      const col = Math.floor(COLS / 2);
+      currentLantern = { color: nextColor, row: 0, col: col };
+      nextColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+      drawNextLantern();
+
+      if (board[0][col] !== null) {
+        gameOver();
+      }
+    }
+
+    function dropLantern() {
+      if (!currentLantern || gamePaused) return;
+
+      const newRow = currentLantern.row + 1;
+      
+      if (newRow >= ROWS || board[newRow][currentLantern.col] !== null) {
+        lockLantern();
+      } else {
+        currentLantern.row = newRow;
+        drawBoard();
+      }
+    }
+
+    function lockLantern() {
+      board[currentLantern.row][currentLantern.col] = currentLantern.color;
+      playPlacementSound();
+      currentLantern = null;
+
+      // Resolve board
+      const result = resolveBoardInternal(board);
+      board = result.board;
+
+      if (result.waves.length > 0) {
+        for (let i = 0; i < result.waves.length; i++) {
+          playClearSound(i + 1);
+        }
+        score += result.score;
+        if (result.waves.length > bestChain) {
+          bestChain = result.waves.length;
+        }
+        updateStats();
+      }
+
+      drawBoard();
+
+      if (result.waves.length === 0) {
+        setTimeout(spawnLantern, 100);
+      } else {
+        setTimeout(spawnLantern, 300);
+      }
+    }
+
+    function moveLantern(direction) {
+      if (!currentLantern || gamePaused) return;
+
+      const newCol = currentLantern.col + direction;
+      if (newCol >= 0 && newCol < COLS && board[currentLantern.row][newCol] === null) {
+        currentLantern.col = newCol;
+        drawBoard();
+      }
+    }
+
+    function hardDrop() {
+      if (!currentLantern || gamePaused) return;
+
+      while (currentLantern.row + 1 < ROWS && board[currentLantern.row + 1][currentLantern.col] === null) {
+        currentLantern.row++;
+      }
+      lockLantern();
+    }
+
+    function startGame() {
+      initAudio();
+      board = createEmptyBoard();
+      score = 0;
+      bestChain = 0;
+      gameRunning = true;
+      gamePaused = false;
+      nextColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+      
+      updateStats();
+      document.getElementById('status').textContent = 'Playing';
+      document.getElementById('startBtn').disabled = true;
+      document.getElementById('pauseBtn').disabled = false;
+      document.getElementById('touchControls').classList.remove('hidden');
+      
+      spawnLantern();
+      startMusic();
+      
+      if (dropInterval) clearInterval(dropInterval);
+      dropInterval = setInterval(dropLantern, 800);
+    }
+
+    function pauseGame() {
+      gamePaused = !gamePaused;
+      document.getElementById('pauseBtn').textContent = gamePaused ? 'Resume' : 'Pause';
+      document.getElementById('status').textContent = gamePaused ? 'Paused' : 'Playing';
+      
+      if (gamePaused) {
+        if (dropInterval) clearInterval(dropInterval);
+        stopMusic();
+      } else {
+        dropInterval = setInterval(dropLantern, 800);
+        startMusic();
+      }
+    }
+
+    function restartGame() {
+      if (dropInterval) clearInterval(dropInterval);
+      stopMusic();
+      startGame();
+    }
+
+    function gameOver() {
+      gameRunning = false;
+      gamePaused = false;
+      if (dropInterval) clearInterval(dropInterval);
+      stopMusic();
+      
+      document.getElementById('status').textContent = 'Game Over';
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('pauseBtn').disabled = true;
+      document.getElementById('pauseBtn').textContent = 'Pause';
+    }
+
+    function toggleMute() {
+      muted = !muted;
+      document.getElementById('muteBtn').textContent = muted ? '🔇 Muted' : '🔊 Sound';
+      
+      if (muted && musicGain) {
+        musicGain.gain.value = 0;
+      } else if (!muted && musicGain) {
+        musicGain.gain.value = 0.05;
+      }
+    }
+
+    // Drawing
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const nextCanvas = document.getElementById('nextCanvas');
+    const nextCtx = nextCanvas.getContext('2d');
+
+    function drawBoard() {
+      ctx.fillStyle = '#0f0f1e';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Draw grid lines
+      ctx.strokeStyle = '#222';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= COLS; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * CELL_SIZE, 0);
+        ctx.lineTo(i * CELL_SIZE, canvas.height);
+        ctx.stroke();
+      }
+      for (let i = 0; i <= ROWS; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, i * CELL_SIZE);
+        ctx.lineTo(canvas.width, i * CELL_SIZE);
+        ctx.stroke();
+      }
+
+      // Draw board contents
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (board[r][c]) {
+            drawLantern(ctx, r, c, board[r][c]);
+          }
+        }
+      }
+
+      // Draw current lantern
+      if (currentLantern) {
+        drawLantern(ctx, currentLantern.row, currentLantern.col, currentLantern.color);
+      }
+    }
+
+    function drawLantern(context, row, col, color) {
+      const x = col * CELL_SIZE;
+      const y = row * CELL_SIZE;
+      const padding = 4;
+
+      // Color mapping
+      const colorMap = {
+        red: '#ff6b6b',
+        blue: '#4dabf7',
+        green: '#51cf66',
+        yellow: '#ffd43b',
+        purple: '#cc5de8'
+      };
+
+      context.fillStyle = colorMap[color];
+      context.fillRect(x + padding, y + padding, CELL_SIZE - padding * 2, CELL_SIZE - padding * 2);
+
+      // Symbol
+      context.fillStyle = '#fff';
+      context.font = 'bold 20px sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(SYMBOLS[color], x + CELL_SIZE / 2, y + CELL_SIZE / 2);
+    }
+
+    function drawNextLantern() {
+      nextCtx.fillStyle = '#1a1a2e';
+      nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+      
+      const colorMap = {
+        red: '#ff6b6b',
+        blue: '#4dabf7',
+        green: '#51cf66',
+        yellow: '#ffd43b',
+        purple: '#cc5de8'
+      };
+
+      nextCtx.fillStyle = colorMap[nextColor];
+      nextCtx.fillRect(10, 10, 40, 40);
+
+      nextCtx.fillStyle = '#fff';
+      nextCtx.font = 'bold 24px sans-serif';
+      nextCtx.textAlign = 'center';
+      nextCtx.textBaseline = 'middle';
+      nextCtx.fillText(SYMBOLS[nextColor], 30, 30);
+    }
+
+    function updateStats() {
+      document.getElementById('score').textContent = score;
+      document.getElementById('bestChain').textContent = bestChain;
+    }
+
+    // Event listeners
+    document.getElementById('startBtn').addEventListener('click', startGame);
+    document.getElementById('pauseBtn').addEventListener('click', pauseGame);
+    document.getElementById('restartBtn').addEventListener('click', restartGame);
+    document.getElementById('muteBtn').addEventListener('click', toggleMute);
+
+    document.getElementById('leftBtn').addEventListener('click', () => moveLantern(-1));
+    document.getElementById('rightBtn').addEventListener('click', () => moveLantern(1));
+    document.getElementById('downBtn').addEventListener('click', () => dropLantern());
+    document.getElementById('hardDropBtn').addEventListener('click', () => hardDrop());
+
+    // Keyboard controls
+    document.addEventListener('keydown', (e) => {
+      if (!gameRunning || gamePaused) return;
+      
+      switch(e.key) {
+        case 'ArrowLeft':
+          e.preventDefault();
+          moveLantern(-1);
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          moveLantern(1);
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          dropLantern();
+          break;
+        case ' ':
+          e.preventDefault();
+          hardDrop();
+          break;
+      }
+    });
+
+    // Initial draw
+    drawBoard();
+  </script>
+</body>
+</html>

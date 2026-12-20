@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Lantern Shift</title>
+<style>
+:root {
+  --board-bg: #1a1a2e;
+  --cell-size: min(10vw, 50px);
+  --cols: 7;
+  --rows: 12;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Segoe UI', sans-serif;
+  background: #0d0d1a;
+  color: #eee;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+h1 { margin: 12px 0 4px; font-size: 1.4em; letter-spacing: 2px; color: #ffd700; }
+#hud {
+  display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+  margin: 6px 0; font-size: 0.9em;
+}
+#hud span { background: #222; padding: 4px 10px; border-radius: 6px; }
+#game-area {
+  display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; justify-content: center;
+}
+#board {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), var(--cell-size));
+  grid-template-rows: repeat(var(--rows), var(--cell-size));
+  gap: 1px;
+  background: var(--board-bg);
+  border: 2px solid #333;
+  border-radius: 6px;
+  padding: 2px;
+}
+.cell {
+  width: var(--cell-size);
+  height: var(--cell-size);
+  background: #16213e;
+  border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: calc(var(--cell-size) * 0.5);
+  transition: background 0.1s;
+}
+.cell.c0 { background: #e74c3c; }
+.cell.c1 { background: #3498db; }
+.cell.c2 { background: #2ecc71; }
+.cell.c3 { background: #f1c40f; }
+.cell.c4 { background: #9b59b6; }
+.cell.c0::after { content: '●'; color: #fff; }
+.cell.c1::after { content: '▲'; color: #fff; }
+.cell.c2::after { content: '■'; color: #fff; }
+.cell.c3::after { content: '★'; color: #fff; }
+.cell.c4::after { content: '◆'; color: #fff; }
+.cell.active { box-shadow: 0 0 8px 2px #fff inset; }
+#side-panel {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+#next-preview {
+  width: var(--cell-size);
+  height: var(--cell-size);
+  background: #16213e;
+  border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: calc(var(--cell-size) * 0.5);
+  border: 1px solid #555;
+}
+#controls {
+  display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0;
+}
+button {
+  background: #2c3e50; color: #eee; border: none; padding: 8px 14px;
+  border-radius: 6px; cursor: pointer; font-size: 0.9em;
+}
+button:hover { background: #34495e; }
+button:active { background: #1a252f; }
+#touch-controls {
+  display: flex; gap: 6px; margin-top: 8px;
+}
+#touch-controls button {
+  width: 56px; height: 56px; font-size: 1.4em;
+}
+@media (min-width: 768px) {
+  :root { --cell-size: 48px; }
+  #touch-controls { display: none; }
+}
+@media (max-width: 400px) {
+  :root { --cell-size: calc(95vw / 7 - 2px); }
+}
+</style>
+</head>
+<body>
+<h1>Lantern Shift</h1>
+<div id="hud">
+  <span id="score-display">Score: 0</span>
+  <span id="chain-display">Best Chain: 0</span>
+</div>
+<div id="game-area">
+  <div id="board"></div>
+  <div id="side-panel">
+    <div style="font-size:0.8em;">Next:</div>
+    <div id="next-preview"></div>
+  </div>
+</div>
+<div id="controls">
+  <button id="btn-start">Start</button>
+  <button id="btn-pause">Pause</button>
+  <button id="btn-restart">Restart</button>
+  <button id="btn-mute">Mute</button>
+</div>
+<div id="touch-controls">
+  <button id="tc-left">←</button>
+  <button id="tc-down">↓</button>
+  <button id="tc-right">→</button>
+  <button id="tc-drop">⏎</button>
+</div>
+
+<script>
+// ===== CONSTANTS =====
+const COLS = 7, ROWS = 12, MIN_GROUP = 4;
+const COLORS = ['red','blue','green','yellow','purple'];
+const COLOR_CLASS = {red:'c0',blue:'c1',green:'c2',yellow:'c3',purple:'c4'};
+
+// ===== GAME STATE =====
+let board = [];
+let currentColor = null, nextColor = null;
+let curCol = 3, curRow = 0;
+let score = 0, bestChain = 0;
+let running = false, paused = false, muted = false;
+let dropInterval = null;
+let audioCtx = null;
+
+function emptyBoard() {
+  return Array.from({length: ROWS}, () => Array(COLS).fill(null));
+}
+
+function cloneBoard(b) {
+  return b.map(r => r.slice());
+}
+
+// ===== RESOLVE BOARD (pure) =====
+function resolveBoard(board) {
+  const b = cloneBoard(board);
+  const waves = [];
+  let totalScore = 0;
+  let waveNum = 1;
+
+  while (true) {
+    // Find connected groups of same color >= MIN_GROUP
+    const visited = Array.from({length: ROWS}, () => Array(COLS).fill(false));
+    let groups = [];
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!b[r][c] || visited[r][c]) continue;
+        const color = b[r][c];
+        const group = [];
+        const stack = [[r, c]];
+        while (stack.length) {
+          const [cr, cc] = stack.pop();
+          if (cr < 0 || cr >= ROWS || cc < 0 || cc >= COLS) continue;
+          if (visited[cr][cc]) continue;
+          if (b[cr][cc] !== color) continue;
+          visited[cr][cc] = true;
+          group.push([cr, cc]);
+          stack.push([cr-1, cc],[cr+1, cc],[cr, cc-1],[cr, cc+1]);
+        }
+        if (group.length >= MIN_GROUP) groups.push(group);
+      }
+    }
+
+    if (groups.length === 0) break;
+
+    // Remove all groups
+    let removed = 0;
+    for (const g of groups) {
+      for (const [r, c] of g) {
+        b[r][c] = null;
+        removed++;
+      }
+    }
+    waves.push(removed);
+    totalScore += 10 * removed * waveNum;
+    waveNum++;
+
+    // Apply gravity
+    for (let c = 0; c < COLS; c++) {
+      let writeRow = ROWS - 1;
+      for (let r = ROWS - 1; r >= 0; r--) {
+        if (b[r][c] !== null) {
+          b[writeRow][c] = b[r][c];
+          if (writeRow !== r) b[r][c] = null;
+          writeRow--;
+        }
+      }
+      for (let r = writeRow; r >= 0; r--) b[r][c] = null;
+    }
+  }
+
+  return { board: b, waves, score: totalScore };
+}
+
+window.lanternShift = { resolveBoard };
+
+// ===== RENDERING =====
+const boardEl = document.getElementById('board');
+const cells = [];
+
+function createBoardDOM() {
+  boardEl.innerHTML = '';
+  cells.length = 0;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const div = document.createElement('div');
+      div.className = 'cell';
+      div.dataset.row = r;
+      div.dataset.col = c;
+      boardEl.appendChild(div);
+      cells.push(div);
+    }
+  }
+}
+createBoardDOM();
+
+function render() {
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = cells[r * COLS + c];
+      cell.className = 'cell';
+      if (board[r][c]) cell.classList.add(COLOR_CLASS[board[r][c]]);
+      if (running && r === curRow && c === curCol && curColor) {
+        cell.classList.add('active');
+        cell.classList.add(COLOR_CLASS[curColor]);
+      }
+    }
+  }
+  // Next preview
+  const np = document.getElementById('next-preview');
+  np.className = '';
+  if (nextColor) np.classList.add(COLOR_CLASS[nextColor]);
+  // HUD
+  document.getElementById('score-display').textContent = `Score: ${score}`;
+  document.getElementById('chain-display').textContent = `Best Chain: ${bestChain}`;
+}
+
+// ===== AUDIO (FM synthesis) =====
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+
+function fmSound(freq, duration, type) {
+  if (!audioCtx || muted) return;
+  const t = audioCtx.currentTime;
+
+  const modulator = audioCtx.createOscillator();
+  const modGain = audioCtx.createGain();
+  const carrier = audioCtx.createOscillator();
+  const carrierGain = audioCtx.createGain();
+
+  modulator.frequency.value = freq * 2;
+  modGain.gain.value = freq * 1.5;
+  carrier.type = 'sine';
+  carrier.frequency.value = freq;
+
+  modulator.connect(modGain);
+  modGain.connect(carrier.frequency);
+  carrier.connect(carrierGain);
+  carrierGain.connect(audioCtx.destination);
+
+  carrierGain.gain.setValueAtTime(0.15, t);
+  carrierGain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+
+  modulator.start(t);
+  carrier.start(t);
+  modulator.stop(t + duration);
+  carrier.stop(t + duration);
+}
+
+function playPlace() { fmSound(440, 0.15, 'place'); }
+function playClear(waveNum) {
+  fmSound(330 + waveNum * 80, 0.3, 'clear');
+}
+
+// ===== MUSIC LOOP (scheduled at distinct times) =====
+let musicTimeout = null;
+const melodyNotes = [262, 330, 392, 294, 349, 392, 330, 262, 294, 330, 392, 440];
+const melodyDurations = [0.3, 0.4, 0.5, 0.3, 0.6, 0.4, 0.3, 0.5, 0.4, 0.3, 0.5, 0.6];
+let melodyIdx = 0;
+
+function scheduleNextNote() {
+  if (!running || paused || muted) return;
+  const freq = melodyNotes[melodyIdx % melodyNotes.length];
+  const dur = melodyDurations[melodyIdx % melodyDurations.length];
+  fmSound(freq, dur, 'music');
+  melodyIdx++;
+  // Schedule next note at a distinct time based on melody position
+  const gap = 400 + (melodyIdx % 3) * 150;
+  musicTimeout = setTimeout(scheduleNextNote, gap);
+}
+
+function startMusic() {
+  if (musicTimeout || muted || !running || paused) return;
+  scheduleNextNote();
+}
+
+function stopMusic() {
+  if (musicTimeout) { clearTimeout(musicTimeout); musicTimeout = null; }
+}
+
+// ===== GAME LOGIC =====
+function randomColor() { return COLORS[Math.floor(Math.random() * COLORS.length)]; }
+
+function spawnLantern() {
+  curColor = nextColor || randomColor();
+  nextColor = randomColor();
+  curCol = 3;
+  curRow = 0;
+  if (board[0][curCol] !== null) {
+    gameOver();
+    return false;
+  }
+  return true;
+}
+
+function canMove(dc) {
+  const nc = curCol + dc;
+  return nc >= 0 && nc < COLS && board[curRow][nc] === null;
+}
+
+function moveLantern(dc) {
+  if (!running || paused) return;
+  if (canMove(dc)) {
+    curCol += dc;
+    render();
+  }
+}
+
+function softDrop() {
+  if (!running || paused) return;
+  if (curRow + 1 < ROWS && board[curRow + 1][curCol] === null) {
+    curRow++;
+    render();
+  } else {
+    lockLantern();
+  }
+}
+
+function hardDrop() {
+  if (!running || paused) return;
+  while (curRow + 1 < ROWS && board[curRow + 1][curCol] === null) curRow++;
+  lockLantern();
+}
+
+function lockLantern() {
+  if (!curColor) return;
+  board[curRow][curCol] = curColor;
+  playPlace();
+  curColor = null;
+  render();
+  resolveWaves();
+  if (running) spawnLantern();
+  render();
+}
+
+function resolveWaves() {
+  const result = resolveBoard(board);
+  if (result.waves.length === 0) return;
+  board = result.board;
+  score += result.score;
+  if (result.waves.length > bestChain) bestChain = result.waves.length;
+  for (let i = 0; i < result.waves.length; i++) {
+    playClear(i + 1);
+  }
+}
+
+function gameOver() {
+  running = false;
+  clearInterval(dropInterval);
+  dropInterval = null;
+  stopMusic();
+  setTimeout(() => alert('Game Over! Score: ' + score), 100);
+}
+
+function startGame() {
+  if (running) return;
+  initAudio();
+  board = emptyBoard();
+  score = 0; bestChain = 0;
+  nextColor = randomColor();
+  running = true;
+  paused = false;
+  spawnLantern();
+  render();
+  startDropLoop();
+  startMusic();
+}
+
+function restartGame() {
+  running = false;
+  paused = false;
+  clearInterval(dropInterval);
+  dropInterval = null;
+  stopMusic();
+  startGame();
+}
+
+function togglePause() {
+  if (!running) return;
+  paused = !paused;
+  document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
+  if (paused) stopMusic(); else startMusic();
+}
+
+function toggleMute() {
+  muted = !muted;
+  document.getElementById('btn-mute').textContent = muted ? 'Unmute' : 'Mute';
+  if (muted) stopMusic(); else if (running && !paused) startMusic();
+}
+
+function startDropLoop() {
+  clearInterval(dropInterval);
+  dropInterval = setInterval(() => {
+    if (!running || paused) return;
+    if (curRow + 1 < ROWS && board[curRow + 1][curCol] === null) {
+      curRow++;
+      render();
+    } else {
+      lockLantern();
+    }
+  }, 800);
+}
+
+// ===== EVENT LISTENERS =====
+document.getElementById('btn-start').addEventListener('click', startGame);
+document.getElementById('btn-restart').addEventListener('click', restartGame);
+document.getElementById('btn-pause').addEventListener('click', togglePause);
+document.getElementById('btn-mute').addEventListener('click', toggleMute);
+
+document.addEventListener('keydown', e => {
+  if (!running || paused) return;
+  switch(e.key) {
+    case 'ArrowLeft': moveLantern(-1); break;
+    case 'ArrowRight': moveLantern(1); break;
+    case 'ArrowDown': softDrop(); break;
+    case ' ': e.preventDefault(); hardDrop(); break;
+  }
+});
+
+document.getElementById('tc-left').addEventListener('click', () => moveLantern(-1));
+document.getElementById('tc-right').addEventListener('click', () => moveLantern(1));
+document.getElementById('tc-down').addEventListener('click', softDrop);
+document.getElementById('tc-drop').addEventListener('click', hardDrop);
+
+// Initial render
+board = emptyBoard();
+render();
+</script>
+</body>
+</html>
