@@ -16,7 +16,7 @@ thead th{color:#c7d0da;font-size:.85rem}
 </head>
 <body><main>
 <h1>Lantern Shift</h1>
-<p>Nine standalone games from one prompt. Open a run and click <strong>Start</strong> to enable audio.</p>
+<p>Original games and a Pi high-thinking follow-up from one prompt. Open a run and click <strong>Start</strong> to enable audio.</p>
 <p><a href="simple.html">Read the prompt and setup</a> · <a href="https://github.com/billchurch/simple-test">Browse the source</a></p>
 <div class="table" tabindex="0" role="region" aria-label="Game runs">
 <table>
@@ -32,4 +32,15 @@ thead th{color:#c7d0da;font-size:.85rem}
 <tr><th scope="row">Pi / TensorFold Qwen4</th><td><a href="pi/2/">Play run 2</a></td><td>67.86 s</td><td>6,752</td><td>17,219</td></tr>
 <tr><th scope="row">Pi / TensorFold Qwen4</th><td><a href="pi/3/">Play run 3</a></td><td>65.85 s</td><td>6,592</td><td>16,896</td></tr>
 </tbody></table></div>
+<section id="thinking">
+<h2>Pi with high thinking</h2>
+<p>On the same prompt, median wall time rose from 67.86 seconds to 224.97 seconds. Two of three pages started cleanly in each group. Run 2 froze on Start and is preserved as text.</p>
+<div class="table" tabindex="0" role="region" aria-label="Pi high-thinking runs"><table>
+<thead><tr><th scope="col">Run</th><th scope="col">Game</th><th scope="col">Wall time</th><th scope="col">Output tokens</th><th scope="col">Reasoning tokens</th></tr></thead>
+<tbody>
+<tr><th scope="row">Run 1</th><td><a href="pi-thinking/1/">Play run 1</a></td><td>224.97 s</td><td>18,499</td><td>7,469</td></tr>
+<tr><th scope="row">Run 2</th><td><a href="pi-thinking/2/source.html.txt">View source run 2</a></td><td>221.48 s</td><td>19,182</td><td>5,353</td></tr>
+<tr><th scope="row">Run 3</th><td><a href="pi-thinking/3/">Play run 3</a></td><td>230.47 s</td><td>18,535</td><td>7,336</td></tr>
+</tbody></table></div>
+</section>
 </main></body></html>

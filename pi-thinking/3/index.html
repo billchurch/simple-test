@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Shift</title>
+<style>
+  :root{ --bg:#12101f; --panel:#1e1a33; --edge:#322b55; --text:#efeaff; --dim:#9c93c4; }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0;}
+  body{
+    background:radial-gradient(1200px 700px at 50% -10%, #241d45 0%, var(--bg) 60%);
+    color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    min-height:100vh; display:flex; justify-content:center;
+    user-select:none; -webkit-user-select:none; touch-action:manipulation;
+  }
+  main{width:100%; max-width:430px; padding:10px 12px 20px; display:flex; flex-direction:column; gap:10px;}
+  h1{
+    margin:2px 0 0; font-size:clamp(20px,5.5vw,28px); letter-spacing:.06em; text-align:center;
+    background:linear-gradient(90deg,#ffb84d,#ff6b8f,#8f7bff,#4dd2ff);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
+  .hud{display:flex; gap:8px;}
+  .stat{flex:1; background:var(--panel); border:1px solid var(--edge); border-radius:10px; padding:6px 8px; text-align:center; min-width:0;}
+  .stat .label{font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.08em;}
+  .stat .value{font-size:clamp(16px,4.5vw,22px); font-weight:700; line-height:1.2;}
+  #nextCell{
+    width:34px; height:34px; margin:2px auto 0; border-radius:50%;
+    display:grid; place-items:center; font-size:17px; font-weight:800;
+    border:2px dashed var(--edge); color:var(--dim); background:#161226;
+  }
+  .boardWrap{position:relative;}
+  #board{
+    display:grid; grid-template-columns:repeat(7,1fr); gap:4px;
+    background:var(--panel); border:1px solid var(--edge); border-radius:14px; padding:8px;
+  }
+  .cell{
+    aspect-ratio:1; border-radius:9px; display:grid; place-items:center;
+    background:#161226; border:1px solid #241e40;
+    font-size:clamp(13px,4.2vw,20px); font-weight:800; color:rgba(0,0,0,.55);
+  }
+  .cell.filled{box-shadow:inset 0 -3px 6px rgba(0,0,0,.25), 0 0 8px rgba(255,255,255,.06);}
+  .cell.falling{outline:2px solid rgba(255,255,255,.75); outline-offset:-1px; box-shadow:0 0 14px rgba(255,255,255,.35);}
+  .c0{background:#ff5a5a;} .c1{background:#ff9f43;} .c2{background:#ffd93d;}
+  .c3{background:#57d98f;} .c4{background:#6aa7ff;} .c5{background:#c77dff;}
+  #overlay{
+    position:absolute; inset:0; display:none; place-items:center; text-align:center;
+    background:rgba(10,8,20,.72); border-radius:14px; z-index:2;
+  }
+  #overlay.show{display:grid;}
+  #overlay .big{font-size:22px; font-weight:800; margin-bottom:6px;}
+  #overlay .small{font-size:13px; color:var(--dim); max-width:280px; margin:0 auto;}
+  .controls{display:flex; gap:8px; flex-wrap:wrap;}
+  .controls button{
+    flex:1; min-width:70px; padding:10px 6px; font-size:14px; font-weight:700;
+    color:var(--text); background:var(--panel); border:1px solid var(--edge); border-radius:10px; cursor:pointer;
+  }
+  .controls button:active{transform:translateY(1px); background:#2a2448;}
+  .controls button.primary{background:linear-gradient(180deg,#ffb84d,#ff8f4d); color:#241505; border-color:#ffcf8a;}
+  .touch{display:grid; grid-template-columns:1fr 1fr 1fr 1.4fr; gap:8px;}
+  .touch button{
+    padding:16px 0; font-size:20px; font-weight:800; color:var(--text);
+    background:var(--panel); border:1px solid var(--edge); border-radius:12px; cursor:pointer;
+  }
+  .touch button:active{background:#2f2854;}
+  .touch .lock{background:linear-gradient(180deg,#7c6cff,#5a49e8); border-color:#9c8dff;}
+  .hint{font-size:11px; color:var(--dim); text-align:center;}
+</style>
+</head>
+<body>
+<main>
+  <h1>✦ LANTERN SHIFT ✦</h1>
+  <div class="hud">
+    <div class="stat"><div class="label">Score</div><div class="value" id="score">0</div></div>
+    <div class="stat"><div class="label">Best chain</div><div class="value" id="best">0</div></div>
+    <div class="stat"><div class="label">Next</div><div id="nextCell">?</div></div>
+  </div>
+  <div class="boardWrap">
+    <div id="board" aria-label="Lantern Shift board"></div>
+    <div id="overlay" class="show"><div class="box"><div class="big" id="ovBig">Lantern Shift</div><div class="small" id="ovSmall">Match 4+ of a color to clear. Press Start to begin.</div></div></div>
+  </div>
+  <div class="controls">
+    <button id="btnStart" class="primary">Start</button>
+    <button id="btnPause">Pause</button>
+    <button id="btnRestart">Restart</button>
+    <button id="btnMute">Mute</button>
+  </div>
+  <div class="touch">
+    <button id="tLeft" aria-label="Move left">◀</button>
+    <button id="tRight" aria-label="Move right">▶</button>
+    <button id="tDown" aria-label="Soft drop">▼</button>
+    <button id="tLock" class="lock" aria-label="Hard drop">LOCK</button>
+  </div>
+  <div class="hint">Keys: ← → move · ↓ soft drop · Space lock · P pause</div>
+</main>
+<script>
+"use strict";
+/* CORE-START */
+const COLS = 7, ROWS = 12, MIN_GROUP = 4;
+const COLOR_NAMES = ['red','orange','yellow','green','blue','purple'];
+const SYMBOLS = ['●','▲','★','✚','■','◆']; // distinct shape per color, in addition to hue
+
+function findGroups(board){
+  // Orthogonal connected components of same color; only components >= MIN_GROUP count.
+  const seen = board.map(row => row.map(() => false));
+  const groups = [];
+  const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+  for (let r = 0; r < ROWS; r++){
+    for (let c = 0; c < COLS; c++){
+      if (!board[r][c] || seen[r][c]) continue;
+      const color = board[r][c];
+      const stack = [[r,c]];
+      const comp = [];
+      seen[r][c] = true;
+      while (stack.length){
+        const [cr,cc] = stack.pop();
+        comp.push([cr,cc]);
+        for (const [dr,dc] of DIRS){
+          const nr = cr+dr, nc = cc+dc;
+          if (nr>=0 && nr<ROWS && nc>=0 && nc<COLS && !seen[nr][nc] && board[nr][nc] === color){
+            seen[nr][nc] = true;
+            stack.push([nr,nc]);
+          }
+        }
+      }
+      if (comp.length >= MIN_GROUP) groups.push(comp);
+    }
+  }
+  return groups;
+}
+
+function applyGravity(board){
+  // Compact every column downward (nulls bubble up).
+  for (let c = 0; c < COLS; c++){
+    let write = ROWS - 1;
+    for (let r = ROWS - 1; r >= 0; r--){
+      if (board[r][c] !== null){
+        const v = board[r][c];
+        board[r][c] = null;
+        board[write][c] = v;
+        write--;
+      }
+    }
+  }
+}
+
+// Mutates `board`; returns {waves, score}. waves = lanterns removed per wave.
+// Score: 10 points per lantern * wave number; wave starts at 1 for each lock.
+function resolveInPlace(board){
+  const waves = [];
+  let score = 0;
+  let wave = 1;
+  for (;;){
+    const groups = findGroups(board);
+    if (!groups.length) break;
+    let removed = 0;
+    for (const g of groups){
+      removed += g.length;
+      for (const [r,c] of g) board[r][c] = null;
+    }
+    waves.push(removed);
+    score += 10 * removed * wave;
+    wave++;
+    applyGravity(board);
+  }
+  return { waves, score };
+}
+
+// Pure public API: never mutates the argument.
+function resolveBoard(board){
+  const b = board.map(row => row.slice());
+  const res = resolveInPlace(b);
+  return { board: b, waves: res.waves, score: res.score };
+}
+/* CORE-END */
+/* ---------------- audio: gentle FM synthesis ---------------- */
+const audio = { ctx:null, master:null, sfx:null, music:null, muted:false, musicOn:false, nextLoop:0, timer:null, voices:[] };
+const LOOP_LEN = 3.2; // seconds per music loop
+// Original loop: calm pentatonic melody, notes at distinct times within the loop.
+const MELODY = [
+  { t:0.00, f:220.00, d:0.50, v:0.055 }, // A3
+  { t:0.40, f:261.63, d:0.35, v:0.050 }, // C4
+  { t:0.80, f:293.66, d:0.35, v:0.050 }, // D4
+  { t:1.20, f:329.63, d:0.55, v:0.055 }, // E4
+  { t:1.80, f:392.00, d:0.55, v:0.050 }, // G4
+  { t:2.40, f:329.63, d:0.35, v:0.045 }, // E4
+  { t:2.80, f:293.66, d:0.35, v:0.045 }, // D4
+  { t:0.00, f:110.00, d:1.55, v:0.040 }, // A2 drone
+  { t:1.60, f: 98.00, d:1.55, v:0.040 }  // G2 drone
+];
+
+function initAudio(){
+  if (audio.ctx){ if (audio.ctx.state === 'suspended') audio.ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio.ctx = new AC();
+  audio.master = audio.ctx.createGain();
+  audio.master.gain.value = audio.muted ? 0 : 1;
+  audio.master.connect(audio.ctx.destination);
+  audio.sfx = audio.ctx.createGain();   audio.sfx.gain.value = 0.9;   audio.sfx.connect(audio.master);
+  audio.music = audio.ctx.createGain(); audio.music.gain.value = 0.8; audio.music.connect(audio.master);
+}
+
+// Genuine FM: a modulator oscillator is routed (via a gain = modulation depth)
+// into the carrier oscillator's frequency input.
+function fmTone(dest, freq, when, dur, vol, ratio, depth, track){
+  if (!audio.ctx) return;
+  const ctx = audio.ctx;
+  const carrier = ctx.createOscillator();
+  carrier.type = 'sine';
+  carrier.frequency.value = freq;
+  const mod = ctx.createOscillator();
+  mod.type = 'sine';
+  mod.frequency.value = freq * ratio;
+  const modGain = ctx.createGain();
+  modGain.gain.value = freq * depth; // modulation depth in Hz
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency); // FM routing
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, when);
+  env.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), when + 0.02);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  carrier.connect(env);
+  env.connect(dest);
+  mod.start(when);  mod.stop(when + dur + 0.1);
+  carrier.start(when); carrier.stop(when + dur + 0.1);
+  if (track){ track.push(mod); track.push(carrier); }
+}
+
+function sfxPlace(){
+  if (!audio.ctx) return;
+  const t = audio.ctx.currentTime;
+  fmTone(audio.sfx, 392, t, 0.14, 0.16, 3, 0.25, null);   // soft lantern "tick"
+  fmTone(audio.sfx, 588, t + 0.02, 0.10, 0.07, 2, 0.2, null);
+}
+
+function sfxClear(waves){
+  if (!audio.ctx) return;
+  const t = audio.ctx.currentTime + 0.03;
+  const scale = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50]; // C pentatonic-ish climb
+  waves.forEach((count, i) => {
+    const base = Math.min(i, 3);
+    for (let n = 0; n < Math.min(count, 5); n++){
+      const f = scale[(base + n) % scale.length];
+      fmTone(audio.sfx, f, t + i * 0.16 + n * 0.05, 0.35, 0.09, 2, 0.35, null);
+    }
+  });
+}
+
+function startMusic(){
+  if (!audio.ctx || audio.musicOn) return;
+  audio.musicOn = true;
+  audio.nextLoop = audio.ctx.currentTime + 0.15;
+  pumpMusic();
+  audio.timer = setInterval(pumpMusic, 120);
+}
+
+function pumpMusic(){
+  if (!audio.ctx || !audio.musicOn) return;
+  const ahead = audio.ctx.currentTime + 0.6;
+  while (audio.nextLoop < ahead){
+    for (const note of MELODY){
+      fmTone(audio.music, note.f, audio.nextLoop + note.t, note.d, note.v, 2, 0.30, audio.voices);
+    }
+    audio.nextLoop += LOOP_LEN;
+    // prune finished voices
+    if (audio.voices.length > 64) audio.voices.splice(0, audio.voices.length - 32);
+  }
+}
+
+function stopMusic(){
+  audio.musicOn = false;
+  if (audio.timer){ clearInterval(audio.timer); audio.timer = null; }
+  for (const osc of audio.voices){ try { osc.stop(); } catch(e){} }
+  audio.voices = [];
+}
+
+function applyMute(){
+  if (!audio.ctx) return;
+  audio.master.gain.setTargetAtTime(audio.muted ? 0 : 1, audio.ctx.currentTime, 0.02);
+}
+/* ---------------- game state ---------------- */
+const FALL_MS = 620;      // auto-fall cadence
+const LOCK_DELAY = 420;   // ms a blocked lantern rests before locking
+
+const game = {
+  mode: 'idle',           // idle | running | paused | over
+  board: [],
+  piece: null,            // {r, c, color}
+  nextColor: 0,
+  score: 0,
+  best: 0,
+  fallAcc: 0,
+  lockAt: 0
+};
+
+function emptyBoard(){ return Array.from({length: ROWS}, () => Array(COLS).fill(null)); }
+
+const boardEl = document.getElementById('board');
+const cells = [];
+for (let r = 0; r < ROWS; r++){
+  for (let c = 0; c < COLS; c++){
+    const d = document.createElement('div');
+    d.className = 'cell';
+    boardEl.appendChild(d);
+    cells.push(d);
+  }
+}
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const nextEl = document.getElementById('nextCell');
+const overlayEl = document.getElementById('overlay');
+const ovBig = document.getElementById('ovBig');
+const ovSmall = document.getElementById('ovSmall');
+const btnStart = document.getElementById('btnStart');
+const btnPause = document.getElementById('btnPause');
+const btnRestart = document.getElementById('btnRestart');
+const btnMute = document.getElementById('btnMute');
+
+function showOverlay(big, small){ ovBig.textContent = big; ovSmall.textContent = small; overlayEl.classList.add('show'); }
+function hideOverlay(){ overlayEl.classList.remove('show'); }
+
+function colorIdx(name){ return COLOR_NAMES.indexOf(name); }
+
+function render(){
+  const p = game.piece;
+  for (let r = 0; r < ROWS; r++){
+    for (let c = 0; c < COLS; c++){
+      const d = cells[r * COLS + c];
+      let name = game.board.length ? game.board[r][c] : null;
+      let isPiece = false;
+      if (p && p.r === r && p.c === c){ name = p.color; isPiece = true; }
+      d.className = 'cell';
+      if (name !== null && name !== undefined){
+        const i = colorIdx(name);
+        d.classList.add('filled', 'c' + i);
+        if (isPiece) d.classList.add('falling');
+        d.textContent = SYMBOLS[i];
+      } else {
+        d.textContent = '';
+      }
+    }
+  }
+  scoreEl.textContent = game.score;
+  bestEl.textContent = game.best;
+  if (game.nextColor !== null && game.mode !== 'idle'){
+    const i = game.nextColor;
+    nextEl.className = 'c' + i;
+    nextEl.textContent = SYMBOLS[i];
+    nextEl.style.borderStyle = 'solid';
+  } else {
+    nextEl.textContent = '?';
+    nextEl.className = '';
+    nextEl.style.borderStyle = 'dashed';
+  }
+}
+
+function spawnPiece(){
+  const p = { r: 0, c: 3, color: COLOR_NAMES[game.nextColor] };
+  game.nextColor = Math.floor(Math.random() * COLOR_NAMES.length);
+  if (game.board[0][3] !== null){
+    gameOver();
+    return;
+  }
+  game.piece = p;
+  game.fallAcc = 0;
+  game.lockAt = 0;
+}
+
+function pieceBlockedBelow(){
+  const p = game.piece;
+  return p.r >= ROWS - 1 || game.board[p.r + 1][p.c] !== null;
+}
+
+function tryMove(dr, dc){
+  if (game.mode !== 'running' || !game.piece) return false;
+  const p = game.piece;
+  const nr = p.r + dr, nc = p.c + dc;
+  if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return false;
+  if (game.board[nr][nc] !== null) return false;
+  p.r = nr; p.c = nc;
+  if (dr === 0 || dc === 0){ if (!pieceBlockedBelow()) game.lockAt = 0; else if (!game.lockAt) game.lockAt = performance.now() + LOCK_DELAY; }
+  return true;
+}
+
+function softDrop(){
+  if (game.mode !== 'running') return;
+  if (tryMove(1, 0)) game.fallAcc = 0;
+}
+
+function hardDrop(){
+  if (game.mode !== 'running' || !game.piece) return;
+  while (tryMove(1, 0)) {}
+  lockPiece();
+}
+
+function lockPiece(){
+  const p = game.piece;
+  if (!p) return;
+  game.board[p.r][p.c] = p.color;
+  game.piece = null;
+  sfxPlace();
+  // Same resolution logic exposed publicly: remove groups, gravity, repeat.
+  const res = resolveInPlace(game.board);
+  if (res.waves.length){
+    sfxClear(res.waves);
+    game.score += res.score;
+    const cleared = res.waves.reduce((a, b) => a + b, 0);
+    if (cleared > game.best) game.best = cleared;
+  }
+  spawnPiece();
+  render();
+}
+
+function gameOver(){
+  game.mode = 'over';
+  game.piece = null;
+  stopMusic();
+  showOverlay('Game Over', 'Score ' + game.score + ' · Best chain ' + game.best + '. Press Restart to play again.');
+}
+
+function startGame(){
+  initAudio(); // Start click unlocks audio
+  game.board = emptyBoard();
+  game.score = 0;
+  game.best = 0;
+  game.nextColor = Math.floor(Math.random() * COLOR_NAMES.length);
+  game.piece = null;
+  game.mode = 'running';
+  hideOverlay();
+  spawnPiece();
+  startMusic();
+  render();
+}
+
+function setPaused(paused){
+  if (game.mode === 'running' && paused){
+    game.mode = 'paused';
+    stopMusic();
+    showOverlay('Paused', 'Press Pause or P to resume.');
+    btnPause.textContent = 'Resume';
+  } else if (game.mode === 'paused' && !paused){
+    game.mode = 'running';
+    hideOverlay();
+    startMusic();
+    btnPause.textContent = 'Pause';
+  }
+}
+
+/* ---------------- main loop ---------------- */
+let lastT = 0;
+function frame(t){
+  requestAnimationFrame(frame);
+  if (game.mode !== 'running') { lastT = t; return; }
+  const dt = t - lastT;
+  lastT = t;
+  if (!game.piece) return;
+  if (pieceBlockedBelow()){
+    if (!game.lockAt) game.lockAt = t + LOCK_DELAY;
+    else if (t >= game.lockAt) lockPiece();
+  } else {
+    game.lockAt = 0;
+    game.fallAcc += dt;
+    while (game.fallAcc >= FALL_MS){
+      game.fallAcc -= FALL_MS;
+      if (pieceBlockedBelow()) { game.lockAt = t + LOCK_DELAY; break; }
+      game.piece.r++;
+    }
+  }
+  render();
+}
+requestAnimationFrame(frame);
+
+/* ---------------- input ---------------- */
+document.addEventListener('keydown', (e) => {
+  if (e.repeat && e.code === 'Space') { e.preventDefault(); return; }
+  switch (e.code){
+    case 'ArrowLeft':  e.preventDefault(); tryMove(0, -1); break;
+    case 'ArrowRight': e.preventDefault(); tryMove(0, 1); break;
+    case 'ArrowDown':  e.preventDefault(); softDrop(); break;
+    case 'Space':      e.preventDefault(); if (game.mode === 'running') hardDrop(); break;
+    case 'KeyP':       if (game.mode === 'running') setPaused(true); else if (game.mode === 'paused') setPaused(false); break;
+  }
+});
+
+btnStart.addEventListener('click', startGame);
+btnPause.addEventListener('click', () => {
+  if (game.mode === 'running') setPaused(true);
+  else if (game.mode === 'paused') setPaused(false);
+});
+btnRestart.addEventListener('click', startGame);
+btnMute.addEventListener('click', () => {
+  audio.muted = !audio.muted;
+  btnMute.textContent = audio.muted ? 'Unmute' : 'Mute';
+  applyMute();
+});
+
+function bindHold(el, fn){
+  let iv = null;
+  const start = (e) => {
+    e.preventDefault();
+    if (game.mode !== 'running') return;
+    fn();
+    clearInterval(iv);
+    iv = setInterval(() => { if (game.mode === 'running') fn(); else clearInterval(iv); }, 130);
+  };
+  const stop = () => { clearInterval(iv); iv = null; };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerleave', stop);
+}
+bindHold(document.getElementById('tLeft'),  () => tryMove(0, -1));
+bindHold(document.getElementById('tRight'), () => tryMove(0, 1));
+bindHold(document.getElementById('tDown'),  () => softDrop());
+document.getElementById('tLock').addEventListener('pointerdown', (e) => { e.preventDefault(); hardDrop(); });
+
+/* ---------------- public API ---------------- */
+window.lanternShift = { resolveBoard };
+
+render();
+</script>
+</body>
+</html>

@@ -25,6 +25,19 @@ Nine standalone HTML games from one prompt. Open a run and click **Start** to en
 - Each agent got three fresh one-shot sessions with the same prompt and separate empty working directories. The three jobs per agent ran in parallel. The local jobs shared one inference slot, so wall time includes queueing. Sonnet's measured jobs started after an authentication retry.
 - Token totals include cache activity. The HTML files are the original outputs. All nine passed the same four board-resolution fixtures.
 
+## Pi thinking follow-up
+
+Same prompt, checkpoint, context, and 8,192-token reply cap. Three fresh high-thinking jobs shared one inference slot. TensorFold output counts include reasoning once. All three high-thinking runs reached the cap on their first response. Run 2 hung on Start, so the original output is available as text.
+
+| Pi setting | Median wall time | Median queue | Median output tokens | Median reasoning tokens | Clean starts |
+| --- | --- | --- | --- | --- | --- |
+| Thinking off | 67.86 s | 41.17 s | 6,752 | 0 | 2/3 |
+| High thinking | 224.97 s | 147.45 s | 18,535 | 7,336 | 2/3 |
+
+- [Play run 1](https://billchurch.github.io/simple-test/pi-thinking/1/) · 224.97 s · 18,499 output tokens, including 7,469 reasoning.
+- [View source run 2](https://billchurch.github.io/simple-test/pi-thinking/2/source.html.txt) · 221.48 s · 19,182 output tokens, including 5,353 reasoning.
+- [Play run 3](https://billchurch.github.io/simple-test/pi-thinking/3/) · 230.47 s · 18,535 output tokens, including 7,336 reasoning.
+
 ## Exact prompt
 
 ```text

@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lantern Shift</title>
+<style>
+  :root{ --bg:#0e0c17; --panel:#1a1728; --ink:#efeaff; --dim:#9a92b8; --accent:#ffb347; }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif; min-height:100%;}
+  body{display:flex;flex-direction:column;align-items:center;padding:10px;gap:10px;}
+  h1{font-size:1.4rem;margin:2px 0 0;letter-spacing:.12em;color:var(--accent);
+     text-shadow:0 0 14px rgba(255,179,71,.45);}
+  .hud{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;
+    background:var(--panel);border:1px solid #2c2740;border-radius:12px;padding:8px 14px;}
+  .stat{display:flex;flex-direction:column;align-items:center;min-width:64px;}
+  .stat .label{font-size:.65rem;text-transform:uppercase;letter-spacing:.15em;color:var(--dim);}
+  .stat .value{font-size:1.15rem;font-weight:700;}
+  #next canvas{display:block;background:#12101d;border-radius:10px;border:1px solid #2c2740;}
+  #board{display:block;background:#12101d;border:1px solid #322b4d;border-radius:12px;
+    width:min(92vw, 400px); max-width:92vw; aspect-ratio:7/12; height:auto; touch-action:none;}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;}
+  button{background:var(--panel);color:var(--ink);border:1px solid #3a3358;border-radius:10px;
+    padding:10px 16px;font-size:.95rem;cursor:pointer;font-family:inherit;}
+  button:hover{border-color:var(--accent);}
+  button:active{background:#262140;}
+  .touchpad{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;}
+  .touchpad button{font-size:1.5rem;min-width:64px;height:60px;padding:0 8px;line-height:1;
+    user-select:none;-webkit-user-select:none;touch-action:manipulation;}
+  .touchpad button.drop{min-width:88px;font-size:1rem;}
+  #message{min-height:1.3em;font-size:.9rem;color:var(--accent);text-align:center;}
+  .hint{font-size:.72rem;color:var(--dim);text-align:center;max-width:440px;}
+</style>
+</head>
+<body>
+  <h1>LANTERN SHIFT</h1>
+
+  <div class="hud">
+    <div class="stat"><span class="label">Score</span><span class="value" id="score">0</span></div>
+    <div class="stat"><span class="label">Best Chain</span><span class="value" id="best">0</span></div>
+    <div class="stat" id="next"><span class="label">Next</span><canvas id="nextCv" width="44" height="44"></canvas></div>
+  </div>
+
+  <canvas id="board" width="350" height="600" aria-label="Lantern Shift board"></canvas>
+
+  <div id="message">Press Start to light the lanterns.</div>
+
+  <div class="controls">
+    <button id="btnStart">Start</button>
+    <button id="btnPause">Pause</button>
+    <button id="btnRestart">Restart</button>
+    <button id="btnMute">Mute</button>
+  </div>
+
+  <div class="touchpad" aria-label="touch controls">
+    <button id="tLeft" aria-label="move left">&#9664;</button>
+    <button id="tDown" aria-label="soft drop">&#9660;</button>
+    <button id="tDrop" class="drop" aria-label="lock lantern">DROP</button>
+    <button id="tRight" aria-label="move right">&#9654;</button>
+  </div>
+
+  <p class="hint">Arrow keys move, Down soft-drops, Space locks at the lowest row.
+    Clear groups of 4+ same-color lanterns (orthogonal connections only).
+    Each chain wave scores 10 &times; lanterns &times; wave number.</p>
+
+<script>
+"use strict";
+/* ============================================================
+   Pure board logic — no DOM, usable before Start.
+   ============================================================ */
+/*__PURE_START__*/
+var COLS = 7, ROWS = 12;
+
+function cloneBoard(b){ return b.map(function(r){ return r.slice(); }); }
+
+// Orthogonal connected groups of >= 4 same color (diagonals never count).
+function findClearGroups(b){
+  var rows = b.length, cols = b[0].length;
+  var seen = b.map(function(r){ return r.map(function(){ return false; }); });
+  var groups = [];
+  for(var r=0;r<rows;r++){
+    for(var c=0;c<cols;c++){
+      if(!b[r][c] || seen[r][c]) continue;
+      var color = b[r][c];
+      var stack=[[r,c]], group=[];
+      seen[r][c]=true;
+      while(stack.length){
+        var cur=stack.pop(), cr=cur[0], cc=cur[1];
+        group.push(cur);
+        var nb=[[cr-1,cc],[cr+1,cc],[cr,cc-1],[cr,cc+1]];
+        for(var i=0;i<nb.length;i++){
+          var nr=nb[i][0], nc=nb[i][1];
+          if(nr>=0&&nr<rows&&nc>=0&&nc<cols&&!seen[nr][nc]&&b[nr][nc]===color){
+            seen[nr][nc]=true; stack.push([nr,nc]);
+          }
+        }
+      }
+      if(group.length>=4) groups.push(group);
+    }
+  }
+  return groups;
+}
+
+function applyGravity(b){
+  var rows=b.length, cols=b[0].length;
+  for(var c=0;c<cols;c++){
+    var write=rows-1;
+    for(var r=rows-1;r>=0;r--){
+      if(b[r][c]!==null){ b[write][c]=b[r][c]; if(write!==r) b[r][c]=null; write--; }
+    }
+    for(var r2=write;r2>=0;r2--) b[r2][c]=null;
+  }
+}
+
+// Resolve a settled board without mutating the argument.
+// Returns {board, waves, score}; waves = lanterns removed in each wave.
+function resolveBoard(board){
+  var b = cloneBoard(board);
+  var waves = [];
+  var score = 0;
+  var waveNum = 1;
+  while(true){
+    var groups = findClearGroups(b);
+    if(groups.length===0) break;
+    var removed = 0;
+    for(var g=0; g<groups.length; g++){
+      for(var i=0;i<groups[g].length;i++){
+        b[groups[g][i][0]][groups[g][i][1]] = null;
+        removed++;
+      }
+    }
+    waves.push(removed);
+    score += removed * 10 * waveNum;
+    applyGravity(b);
+    waveNum++;
+  }
+  return {board:b, waves:waves, score:score};
+}
+/*__PURE_END__*/
+
+window.lanternShift = { resolveBoard: resolveBoard };
+
+/* ============================================================
+   Game state
+   ============================================================ */
+var COLORS = [
+  {name:"ember", hue:"#e5484d", glow:"rgba(229,72,77,.55)",   symbol:"●"},
+  {name:"tide",  hue:"#4493f8", glow:"rgba(68,147,248,.55)",  symbol:"■"},
+  {name:"moss",  hue:"#46c46a", glow:"rgba(70,196,106,.55)",  symbol:"▲"},
+  {name:"sun",   hue:"#f2b23e", glow:"rgba(242,178,62,.55)",  symbol:"◆"},
+  {name:"iris",  hue:"#a06ae8", glow:"rgba(160,106,232,.55)", symbol:"★"}
+];
+
+var boardEl = document.getElementById("board");
+var ctx = boardEl.getContext("2d");
+var nextEl = document.getElementById("nextCv");
+var nctx = nextEl.getContext("2d");
+var scoreEl = document.getElementById("score");
+var bestEl = document.getElementById("best");
+var msgEl = document.getElementById("message");
+var pauseBtn = document.getElementById("btnPause");
+var muteBtn = document.getElementById("btnMute");
+
+var board, current, nextColor, score, bestChain;
+var playing = false, paused = false, gameOver = false, started = false;
+var dropTimer = 0, lastTime = 0;
+
+function newBoard(){
+  var b=[]; for(var r=0;r<ROWS;r++){ var row=[]; for(var c=0;c<COLS;c++) row.push(null); b.push(row); } return b;
+}
+function randColor(){ return Math.floor(Math.random()*COLORS.length); }
+function dropInterval(){ return Math.max(220, 700 - Math.floor(score/250)*60); }
+
+function resetGame(){
+  board = newBoard();
+  score = 0; bestChain = 0;
+  gameOver = false; paused = false;
+  dropTimer = 0;
+  nextColor = randColor();
+  spawn();
+  updateHud();
+  drawAll();
+}
+
+function occupied(c,r){ return r>=0 && r<ROWS && c>=0 && c<COLS && board[r][c]!==null; }
+
+function spawn(){
+  current = {col: Math.floor(COLS/2), row: 0, color: nextColor};
+  nextColor = randColor();
+  drawNext();
+  if(occupied(current.col, current.row)){
+    gameOver = true; playing = false;
+    stopMusic();
+    msgEl.textContent = "Game over — the lanterns ran out of room. Press Restart.";
+  }
+}
+
+function canPlay(){ return started && playing && !paused && !gameOver; }
+
+function tryMove(dc){
+  if(!canPlay()) return;
+  var c = current.col + dc, r = current.row;
+  if(!occupied(c,r)){ current.col = c; drawAll(); }
+}
+
+function softDrop(){
+  if(!canPlay()) return;
+  if(!occupied(current.col, current.row+1)){ current.row++; }
+  if(occupied(current.col, current.row+1)){ lockLantern(); }
+  drawAll();
+}
+
+function hardDrop(){
+  if(!canPlay()) return;
+  var r = current.row;
+  while(!occupied(current.col, r+1)) r++;
+  current.row = r;
+  lockLantern();
+  drawAll();
+}
+
+function lockLantern(){
+  board[current.row][current.col] = COLORS[current.color].name;
+  playPlaceSfx();
+  var res = resolveBoard(board);            // same logic the world API exposes
+  board = res.board;
+  if(res.waves.length>0){
+    score += res.score;
+    if(res.waves.length > bestChain) bestChain = res.waves.length;
+    playClearSfx(res.waves.length);
+    msgEl.textContent = res.waves.length>1
+      ? "Chain ×"+res.waves.length+"!  +"+res.score
+      : "Cleared "+res.waves[0]+" lanterns!  +"+res.score;
+  }
+  spawn();
+  updateHud();
+}
+
+function updateHud(){
+  scoreEl.textContent = score;
+  bestEl.textContent = bestChain;
+}
+
+/* ============================================================
+   Rendering
+   ============================================================ */
+function drawLantern(c, x, y, s, colorIdx, active){
+  var col = COLORS[colorIdx];
+  var cx = x + s/2, cy = y + s/2, rad = s*0.38;
+  var g = c.createRadialGradient(cx, cy, rad*0.2, cx, cy, rad*1.35);
+  g.addColorStop(0, col.glow);
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  c.fillStyle = g;
+  c.fillRect(x - s*0.25, y - s*0.25, s*1.5, s*1.5);
+  c.beginPath();
+  c.arc(cx, cy, rad, 0, Math.PI*2);
+  c.fillStyle = col.hue;
+  c.fill();
+  c.lineWidth = Math.max(1, s*0.045);
+  c.strokeStyle = active ? "#ffffff" : "rgba(0,0,0,.35)";
+  c.stroke();
+  c.fillStyle = "rgba(12,10,22,.85)";
+  c.font = "700 "+Math.floor(rad*1.05)+"px 'Segoe UI',system-ui,sans-serif";
+  c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(col.symbol, cx, cy + s*0.015);
+}
+
+function nameToIdx(name){
+  for(var i=0;i<COLORS.length;i++) if(COLORS[i].name===name) return i;
+  return -1;
+}
+
+function drawAll(){
+  if(!board) return;
+  var s = boardEl.width / COLS;
+  ctx.clearRect(0,0,boardEl.width,boardEl.height);
+  ctx.strokeStyle = "rgba(255,255,255,.05)";
+  ctx.lineWidth = 1;
+  for(var r=1;r<ROWS;r++){ ctx.beginPath(); ctx.moveTo(0,r*s); ctx.lineTo(boardEl.width,r*s); ctx.stroke(); }
+  for(var c2=1;c2<COLS;c2++){ ctx.beginPath(); ctx.moveTo(c2*s,0); ctx.lineTo(c2*s,boardEl.height); ctx.stroke(); }
+  for(var rr=0;rr<ROWS;rr++){
+    for(var cc=0;cc<COLS;cc++){
+      if(board[rr][cc]!==null){
+        var idx = nameToIdx(board[rr][cc]);
+        if(idx>=0) drawLantern(ctx, cc*s, rr*s, s, idx, false);
+      }
+    }
+  }
+  if(current && !gameOver){
+    var gr = current.row;
+    while(!occupied(current.col, gr+1)) gr++;
+    if(gr!==current.row){
+      ctx.globalAlpha = .22;
+      drawLantern(ctx, current.col*s, gr*s, s, current.color, false);
+      ctx.globalAlpha = 1;
+    }
+    drawLantern(ctx, current.col*s, current.row*s, s, current.color, true);
+  }
+}
+
+function drawNext(){
+  if(nextColor==null) return;
+  var w = nextEl.width;
+  nctx.clearRect(0,0,w,w);
+  var col = COLORS[nextColor];
+  nctx.beginPath();
+  nctx.arc(w/2, w/2, w*0.34, 0, Math.PI*2);
+  nctx.fillStyle = col.hue; nctx.fill();
+  nctx.fillStyle = "rgba(12,10,22,.85)";
+  nctx.font = "700 "+Math.floor(w*0.38)+"px 'Segoe UI',system-ui,sans-serif";
+  nctx.textAlign="center"; nctx.textBaseline="middle";
+  nctx.fillText(col.symbol, w/2, w/2 + 1);
+}
+
+/* ============================================================
+   Audio — Web Audio with genuine FM synthesis.
+   Start click unlocks/creates the AudioContext.
+   ============================================================ */
+var actx = null, master = null, musicGain = null, muted = false;
+var musicTimer = null, musicIdx = 0, musicLoopStart = 0, activeMusicNodes = [];
+
+// Original short loop: [offsetSeconds, frequencyHz, durationSeconds]
+var LOOP_LEN = 8.4;
+var MELODY = [
+  [0.00, 261.63, 0.45], [0.55, 329.63, 0.45], [1.10, 392.00, 0.60],
+  [1.85, 440.00, 0.55], [2.50, 392.00, 0.40], [3.00, 329.63, 0.55],
+  [3.60, 293.66, 0.45], [4.20, 261.63, 0.70],
+  [5.00, 220.00, 0.50], [5.60, 293.66, 0.45], [6.15, 329.63, 0.45],
+  [6.70, 392.00, 0.50], [7.30, 523.25, 0.90]
+];
+
+function ensureAudio(){
+  if(actx) return;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  actx = new AC();
+  master = actx.createGain();
+  master.gain.value = muted ? 0 : 1;
+  master.connect(actx.destination);
+  musicGain = actx.createGain();
+  musicGain.gain.value = 0.9;
+  musicGain.connect(master);
+}
+
+// Genuine FM synthesis: a modulator oscillator is routed (through a
+// depth-gain that decays over the note) into the carrier's frequency.
+function fmVoice(t0, freq, dur, vol, modRatio, modDepth, dest){
+  var carrier = actx.createOscillator();
+  carrier.type = "sine";
+  carrier.frequency.value = freq;
+  var mod = actx.createOscillator();
+  mod.type = "sine";
+  mod.frequency.value = freq * modRatio;
+  var modGain = actx.createGain();
+  modGain.gain.setValueAtTime(modDepth, t0);
+  modGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency);        // modulator -> carrier frequency
+  var env = actx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.exponentialRampToValueAtTime(vol, t0 + 0.015);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  carrier.connect(env);
+  env.connect(dest || master);
+  carrier.start(t0); carrier.stop(t0 + dur + 0.05);
+  mod.start(t0); mod.stop(t0 + dur + 0.05);
+}
+
+function playPlaceSfx(){
+  if(!actx || muted) return;
+  var t = actx.currentTime;
+  fmVoice(t, 392.0, 0.14, 0.09, 2.0, 170);   // soft placement blip
+}
+
+function playClearSfx(waveCount){
+  if(!actx || muted) return;
+  var t = actx.currentTime + 0.03;
+  var base = [523.25, 659.25, 783.99, 1046.5];  // gentle ascending chime
+  var notes = Math.min(2 + waveCount, base.length);
+  for(var i=0;i<notes;i++){
+    fmVoice(t + i*0.09, base[i], 0.35, 0.08, 1.5, 220);
+  }
+}
+
+function playMusicNote(t0, freq, dur){
+  var carrier = actx.createOscillator();
+  carrier.type = "sine";
+  carrier.frequency.value = freq;
+  var mod = actx.createOscillator();
+  mod.type = "sine";
+  mod.frequency.value = freq * 2;
+  var modGain = actx.createGain();
+  modGain.gain.setValueAtTime(freq*0.12, t0);
+  modGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur*0.6);
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency);
+  var env = actx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.exponentialRampToValueAtTime(0.05, t0 + 0.03);   // gentle
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  carrier.connect(env);
+  env.connect(musicGain);
+  carrier.start(t0); carrier.stop(t0 + dur + 0.05);
+  mod.start(t0); mod.stop(t0 + dur + 0.05);
+  activeMusicNodes.push(carrier, mod);
+  carrier.onended = function(){
+    for(var i=activeMusicNodes.length-1;i>=0;i--){
+      if(activeMusicNodes[i]===carrier || activeMusicNodes[i]===mod) activeMusicNodes.splice(i,1);
+    }
+  };
+}
+
+function pumpMusic(){
+  if(!actx) return;
+  var horizon = actx.currentTime + 0.7;
+  while(true){
+    if(musicIdx >= MELODY.length){ musicIdx = 0; musicLoopStart += LOOP_LEN; }
+    var note = MELODY[musicIdx];
+    var t = musicLoopStart + note[0];
+    if(t >= horizon) break;
+    if(t >= actx.currentTime - 0.02 && !muted){
+      playMusicNote(Math.max(t, actx.currentTime + 0.01), note[1], note[2]);
+    }
+    musicIdx++;
+  }
+}
+
+function startMusic(){
+  if(!actx || musicTimer) return;
+  musicIdx = 0;
+  musicLoopStart = actx.currentTime + 0.15;
+  musicTimer = setInterval(pumpMusic, 120);
+  pumpMusic();
+}
+
+function stopMusic(){
+  if(musicTimer){ clearInterval(musicTimer); musicTimer = null; }
+  // Silence any already-scheduled soundtrack notes immediately.
+  for(var i=0;i<activeMusicNodes.length;i++){
+    try{ activeMusicNodes[i].stop(); }catch(e){}
+  }
+  activeMusicNodes = [];
+}
+
+/* ============================================================
+   Controls & game loop
+   ============================================================ */
+document.getElementById("btnStart").addEventListener("click", function(){
+  ensureAudio();
+  if(actx && actx.state === "suspended") actx.resume();   // unlock audio on click
+  if(gameOver || !board) resetGame();
+  started = true; playing = true; paused = false;
+  pauseBtn.textContent = "Pause";
+  msgEl.textContent = "Light the lanterns!";
+  startMusic();
+});
+
+pauseBtn.addEventListener("click", function(){
+  if(!started || gameOver) return;
+  paused = !paused;
+  pauseBtn.textContent = paused ? "Resume" : "Pause";
+  if(paused){ stopMusic(); msgEl.textContent = "Paused."; }
+  else { startMusic(); msgEl.textContent = "Back to the lanterns!"; lastTime = performance.now(); }
+});
+
+document.getElementById("btnRestart").addEventListener("click", function(){
+  ensureAudio();
+  resetGame();
+  started = true; playing = true; paused = false;
+  pauseBtn.textContent = "Pause";
+  msgEl.textContent = "Fresh board — good luck!";
+  if(actx) startMusic();
+});
+
+muteBtn.addEventListener("click", function(){
+  muted = !muted;
+  muteBtn.textContent = muted ? "Unmute" : "Mute";
+  if(master){
+    var t = actx.currentTime;
+    master.gain.cancelScheduledValues(t);
+    master.gain.setTargetAtTime(muted ? 0 : 1, t, 0.03);
+  }
+});
+
+function bindHold(el, fn){
+  var rep = null;
+  function down(e){ e.preventDefault(); fn(); rep = setInterval(fn, 130); }
+  function up(){ if(rep){ clearInterval(rep); rep = null; } }
+  el.addEventListener("pointerdown", down);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+  el.addEventListener("pointerleave", up);
+}
+bindHold(document.getElementById("tLeft"), function(){ tryMove(-1); });
+bindHold(document.getElementById("tRight"), function(){ tryMove(1); });
+bindHold(document.getElementById("tDown"), function(){ softDrop(); });
+document.getElementById("tDrop").addEventListener("pointerdown", function(e){ e.preventDefault(); hardDrop(); });
+boardEl.addEventListener("pointerdown", function(e){ e.preventDefault(); hardDrop(); });
+
+window.addEventListener("keydown", function(e){
+  switch(e.code){
+    case "ArrowLeft":  e.preventDefault(); tryMove(-1); break;
+    case "ArrowRight": e.preventDefault(); tryMove(1);  break;
+    case "ArrowDown":  e.preventDefault(); softDrop();  break;
+    case "Space":      e.preventDefault(); hardDrop();  break;
+    case "KeyP":       pauseBtn.click(); break;
+  }
+});
+
+function loop(now){
+  rafId = requestAnimationFrame(loop);
+  if(!canPlay()){ lastTime = now; return; }
+  var dt = now - lastTime;
+  lastTime = now;
+  dropTimer += dt;
+  if(dropTimer >= dropInterval()){
+    dropTimer = 0;
+    if(!occupied(current.col, current.row+1)){ current.row++; drawAll(); }
+    else { lockLantern(); drawAll(); }
+  }
+}
+lastTime = performance.now();
+rafId = requestAnimationFrame(loop);
+</script>
+</body>
+</html>

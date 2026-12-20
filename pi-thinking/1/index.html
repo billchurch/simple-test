@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Lantern Shift</title>
+<style>
+  :root{
+    --bg:#101322; --panel:#1b2036; --edge:#2c3354; --ink:#e8ecff; --dim:#8b93b8;
+    --ember:#ff5d5d; --tide:#4da3ff; --leaf:#54d06e; --sun:#ffd166; --orchid:#c77dff;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:"Trebuchet MS",Verdana,system-ui,sans-serif; overscroll-behavior:none;}
+  body{display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:10px 8px 18px;}
+  h1{font-size:clamp(18px,4.5vw,26px);margin:4px 0 8px;letter-spacing:2px;
+     background:linear-gradient(90deg,var(--ember),var(--sun),var(--tide),var(--orchid));
+     -webkit-background-clip:text;background-clip:text;color:transparent;}
+  #hud{display:flex;gap:8px;width:min(94vw,380px);margin-bottom:8px;flex-wrap:wrap;}
+  .stat{flex:1;min-width:88px;background:var(--panel);border:1px solid var(--edge);
+    border-radius:10px;padding:6px 10px;text-align:center;}
+  .stat .label{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;}
+  .stat .value{font-size:20px;font-weight:bold;}
+  #nextBox .value{display:flex;justify-content:center;align-items:center;height:24px;}
+  .chip{display:inline-flex;justify-content:center;align-items:center;width:22px;height:22px;
+    border-radius:50%;font-size:14px;line-height:1;color:#0d0f1c;font-weight:bold;}
+  #boardWrap{width:min(94vw,380px);}
+  #board{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(12,1fr);
+    aspect-ratio:7/12;width:100%;background:#0b0e1a;border:2px solid var(--edge);
+    border-radius:10px;overflow:hidden;gap:0;}
+  .cell{position:relative;display:flex;justify-content:center;align-items:center;
+    border:1px solid #171c31;font-size:clamp(10px,3.4vw,17px);line-height:1;user-select:none;}
+  .cell.filled{color:rgba(13,15,28,.85);font-weight:bold;text-shadow:0 1px 1px rgba(255,255,255,.25);}
+  .cell.falling{box-shadow:inset 0 0 0 2px rgba(255,255,255,.75);animation:pulse .8s ease-in-out infinite alternate;}
+  @keyframes pulse{from{filter:brightness(1)}to{filter:brightness(1.35)}}
+  .cell.clearing{animation:flash .3s ease-out;}
+  @keyframes flash{0%{filter:brightness(2.2)}100%{filter:brightness(1)}}
+  .c-ember{background:var(--ember);} .c-tide{background:var(--tide);} .c-leaf{background:var(--leaf);}
+  .c-sun{background:var(--sun);}   .c-orchid{background:var(--orchid);}
+  #msg{width:min(94vw,380px);text-align:center;min-height:20px;margin:6px 0;color:var(--sun);font-size:14px;}
+  #controls{display:flex;gap:8px;width:min(94vw,380px);margin-top:4px;flex-wrap:wrap;justify-content:center;}
+  button{background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:10px;
+    padding:9px 14px;font-size:14px;font-family:inherit;cursor:pointer;touch-action:manipulation;}
+  button:active{transform:scale(.96);background:#252c4c;}
+  #touch{display:flex;gap:10px;width:min(94vw,380px);margin-top:12px;justify-content:center;}
+  #touch button{width:64px;height:56px;font-size:22px;border-radius:14px;}
+  #touch button.wide{width:110px;font-size:15px;letter-spacing:1px;}
+  #legend{display:flex;gap:12px;margin-top:10px;color:var(--dim);font-size:12px;flex-wrap:wrap;justify-content:center;}
+  #legend span{display:inline-flex;align-items:center;gap:4px;}
+</style>
+</head>
+<body>
+<h1>✦ LANTERN SHIFT ✦</h1>
+
+<div id="hud">
+  <div class="stat"><div class="label">Score</div><div class="value" id="score">0</div></div>
+  <div class="stat"><div class="label">Best chain</div><div class="value" id="best">0</div></div>
+  <div class="stat" id="nextBox"><div class="label">Next</div><div class="value" id="next"></div></div>
+</div>
+
+<div id="boardWrap"><div id="board"></div></div>
+<div id="msg">Press Start to light the lanterns.</div>
+
+<div id="controls">
+  <button id="btnStart">Start</button>
+  <button id="btnPause">Pause</button>
+  <button id="btnRestart">Restart</button>
+  <button id="btnMute">Mute</button>
+</div>
+
+<div id="touch">
+  <button id="tLeft" aria-label="Move left">◀</button>
+  <button id="tDown" aria-label="Soft drop">▼</button>
+  <button id="tRight" aria-label="Move right">▶</button>
+  <button id="tDrop" class="wide" aria-label="Lock lantern">LOCK</button>
+</div>
+
+<div id="legend">
+  <span><span class="chip c-ember">●</span> ember</span>
+  <span><span class="chip c-tide">◆</span> tide</span>
+  <span><span class="chip c-leaf">▲</span> leaf</span>
+  <span><span class="chip c-sun">★</span> sun</span>
+  <span><span class="chip c-orchid">✦</span> orchid</span>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ *  Pure board logic — shared by the game and window.lanternShift
+ * ------------------------------------------------------------------ */
+var COLORS = ["ember","tide","leaf","sun","orchid"];
+var SYMBOL = {ember:"●", tide:"◆", leaf:"▲", sun:"★", orchid:"✦"};
+var ROWS = 12, COLS = 7, MIN_GROUP = 4;
+
+/* board: array of 12 rows (row 0 = top), each 7 entries; null = empty.
+   Never mutates the argument. Returns {board, waves, score}.
+   waves = lanterns removed per wave; score = 10 * removed * waveNumber (1-based). */
+function resolveCore(board){
+  var b = board.map(function(row){ return row.slice(); });   // deep copy, no mutation
+  var waves = [], score = 0;
+
+  for(;;){
+    // flood-fill orthogonally connected same-color groups (diagonals never connect)
+    var seen = b.map(function(r){ return r.map(function(){ return false; }); });
+    var toRemove = [];
+    for(var r=0;r<ROWS;r++){
+      for(var c=0;c<COLS;c++){
+        if(b[r][c]===null || seen[r][c]) continue;
+        var color = b[r][c];
+        var stack=[[r,c]], group=[];
+        seen[r][c]=true;
+        while(stack.length){
+          var cur=stack.pop();
+          group.push(cur);
+          var nbrs=[[cur[0]-1,cur[1]],[cur[0]+1,cur[1]],[cur[0],cur[1]-1],[cur[0],cur[1]+1]];
+          for(var i=0;i<4;i++){
+            var nr=nbrs[i][0], nc=nbrs[i][1];
+            if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!seen[nr][nc]&&b[nr][nc]===color){
+              seen[nr][nc]=true;
+              stack.push([nr,nc]);
+            }
+          }
+        }
+        if(group.length>=MIN_GROUP){
+          for(var g=0;g<group.length;g++) toRemove.push(group[g]);
+        }
+      }
+    }
+    if(toRemove.length===0) break;
+
+    // this wave: remove all groups simultaneously, then compact columns down
+    for(var k=0;k<toRemove.length;k++) b[toRemove[k][0]][toRemove[k][1]]=null;
+    for(var col=0;col<COLS;col++){
+      var packed=[];
+      for(var row=ROWS-1;row>=0;row--) if(b[row][col]!==null) packed.push(b[row][col]);
+      for(var rr=ROWS-1,pi=0;rr>=0;rr--,pi++) b[rr][col] = pi<packed.length ? packed[pi] : null;
+    }
+    waves.push(toRemove.length);
+    score += toRemove.length * 10 * waves.length;   // wave numbers start at 1 per lock
+  }
+  return {board:b, waves:waves, score:score};
+}
+
+/* Public API — usable before Start is clicked, never touches audio or state. */
+window.lanternShift = {
+  resolveBoard: function(board){
+    if(!Array.isArray(board) || board.length!==ROWS) throw new Error("board must be 12 rows x 7 columns");
+    return resolveCore(board);
+  },
+  COLORS: COLORS.slice()
+};
+
+/* ------------------------------------------------------------------ *
+ *  Audio — Web Audio, FM synthesis (modulator → carrier.frequency)
+ * ------------------------------------------------------------------ */
+var ac=null, master=null, musicBus=null;
+var muted=false, musicTimer=null, loopClock=0, loopCount=0;
+
+function initAudio(){
+  if(ac){ if(ac.state==="suspended") ac.resume(); return; }
+  var Ctx = window.AudioContext || window.webkitAudioContext;
+  if(!Ctx) return;
+  ac = new Ctx();
+  master = ac.createGain();
+  master.gain.value = muted ? 0 : 0.6;
+  master.connect(ac.destination);
+  musicBus = ac.createGain();
+  musicBus.gain.value = 0.32;
+  musicBus.connect(master);
+  loopClock = ac.currentTime + 0.1;
+  musicTimer = setInterval(scheduleMusic, 180);
+}
+
+/* Genuine FM: a modulator oscillator is routed into the carrier's
+   frequency input through an index-decay gain node. */
+function fmNote(freq, time, dur, level, dest){
+  if(!ac) return;
+  var carrier = ac.createOscillator();
+  carrier.type = "sine";
+  carrier.frequency.setValueAtTime(freq, time);
+
+  var mod = ac.createOscillator();
+  mod.type = "sine";
+  mod.frequency.setValueAtTime(freq * 2.01, time);
+
+  var modGain = ac.createGain();
+  modGain.gain.setValueAtTime(freq * 0.6, time);
+  modGain.gain.exponentialRampToValueAtTime(Math.max(freq*0.02,1), time + dur*0.7);
+  mod.connect(modGain);
+  modGain.connect(carrier.frequency);          // <- modulator to carrier frequency
+
+  var env = ac.createGain();
+  env.gain.setValueAtTime(0.0001, time);
+  env.gain.linearRampToValueAtTime(level, time + 0.015);
+  env.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+  carrier.connect(env);
+  env.connect(dest || master);
+  mod.start(time);   carrier.start(time);
+  mod.stop(time + dur + 0.1); carrier.stop(time + dur + 0.1);
+}
+
+function sfxPlace(){
+  if(!ac) return;
+  fmNote(392, ac.currentTime, 0.16, 0.22);
+  fmNote(587, ac.currentTime + 0.03, 0.12, 0.10);
+}
+function sfxClear(waveCount){
+  if(!ac) return;
+  var scale=[523.25, 587.33, 659.26, 783.99, 880.00, 1046.50];
+  var notes = Math.min(3 + waveCount*2, 8);
+  for(var i=0;i<notes;i++){
+    fmNote(scale[i % scale.length], ac.currentTime + i*0.09, 0.30, 0.16);
+  }
+}
+function sfxOver(){
+  if(!ac) return;
+  var t=ac.currentTime;
+  fmNote(220,t,0.5,0.2); fmNote(174.6,t+0.25,0.6,0.2); fmNote(130.8,t+0.55,0.9,0.2);
+}
+
+/* Original gentle loop — every note placed at a distinct scheduled time.
+   Two 8-second patterns alternate; a soft pentatonic drift over bass. */
+var LOOP_A = [
+  [0.0, 1.6, 130.81, 0.10], [2.0, 1.6, 110.00, 0.10],
+  [4.0, 1.6,  87.31, 0.10], [6.0, 1.6,  98.00, 0.10],
+  [0.25,0.7, 329.63, 0.07], [1.25,0.9, 392.00, 0.07], [2.75,1.1, 440.00, 0.07],
+  [4.25,0.7, 392.00, 0.07], [5.25,0.9, 329.63, 0.07], [6.5, 1.3, 293.66, 0.07]
+];
+var LOOP_B = [
+  [0.0, 1.6, 146.83, 0.10], [2.0, 1.6, 130.81, 0.10],
+  [4.0, 1.6, 110.00, 0.10], [6.0, 1.6, 123.47, 0.10],
+  [0.5, 0.9, 440.00, 0.07], [1.75,0.7, 523.25, 0.07], [3.0, 1.2, 587.33, 0.07],
+  [4.75,0.8, 523.25, 0.07], [5.75,0.7, 440.00, 0.07], [6.75,1.1, 392.00, 0.07]
+];
+var LOOP_LEN = 8;
+
+function scheduleMusic(){
+  if(!ac || game.state==="paused") return;
+  // schedule slightly ahead of the audio clock
+  while(loopClock < ac.currentTime + 0.6){
+    var pattern = (loopCount % 2 === 0) ? LOOP_A : LOOP_B;
+    for(var i=0;i<pattern.length;i++){
+      var n = pattern[i];
+      fmNote(n[2], loopClock + n[0], n[1], n[3], musicBus);
+    }
+    loopClock += LOOP_LEN;
+    loopCount++;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Game state
+ * ------------------------------------------------------------------ */
+var boardEl = document.getElementById("board");
+var scoreEl = document.getElementById("score");
+var bestEl  = document.getElementById("best");
+var nextEl  = document.getElementById("next");
+var msgEl   = document.getElementById("msg");
+var cells = [];
+
+(function buildBoard(){
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var d=document.createElement("div");
+      d.className="cell";
+      boardEl.appendChild(d);
+      cells.push(d);
+    }
+  }
+})();
+
+var game = {
+  state: "idle",           // idle | running | paused | over
+  grid: null,
+  cur: null,               // {r, c, color}
+  next: null,
+  score: 0,
+  best: 0,
+  softDrop: false,
+  lastTick: 0
+};
+
+function emptyGrid(){
+  var g=[]; for(var r=0;r<ROWS;r++){ g.push([null,null,null,null,null,null,null]); } return g;
+}
+function randColor(){ return COLORS[Math.floor(Math.random()*COLORS.length)]; }
+
+function newGame(){
+  game.grid = emptyGrid();
+  game.score = 0;
+  game.best = 0;
+  game.next = randColor();
+  spawn();
+  game.state = "running";
+  game.lastTick = performance.now();
+  msgEl.textContent = "Connect 4+ of a kind. Diagonals don't count!";
+  render();
+}
+
+function spawn(){
+  game.cur = {r:0, c:3, color:game.next};
+  game.next = randColor();
+  if(game.grid[0][3] !== null){        // new lantern cannot enter
+    game.state = "over";
+    msgEl.textContent = "The lanterns ran out of room. Final score: " + game.score;
+    sfxOver();
+  }
+}
+
+function move(dc){
+  if(game.state!=="running") return;
+  var nc = game.cur.c + dc;
+  if(nc>=0 && nc<COLS && game.grid[game.cur.r][nc]===null){
+    game.cur.c = nc;
+    render();
+  }
+}
+
+function softStep(){
+  if(game.state!=="running") return;
+  var nr = game.cur.r + 1;
+  if(nr<ROWS && game.grid[nr][game.cur.c]===null){
+    game.cur.r = nr;
+    render();
+  } else {
+    lock();
+  }
+}
+
+function hardDrop(){
+  if(game.state!=="running") return;
+  var r = game.cur.r;
+  while(r+1<ROWS && game.grid[r+1][game.cur.c]===null) r++;
+  game.cur.r = r;
+  lock();
+}
+
+function lock(){
+  var g = game.grid;
+  g[game.cur.r][game.cur.c] = game.cur.color;
+  sfxPlace();
+
+  var res = resolveCore(g);                 // same logic as resolveBoard
+  if(res.waves.length){
+    game.grid = res.board;
+    game.score += res.score;
+    if(res.waves.length > game.best) game.best = res.waves.length;
+    sfxClear(res.waves.length);
+    msgEl.textContent = "Wave" + (res.waves.length>1?"s":"") + " " + res.waves.join(" + ") +
+                        "  →  +" + res.score + " pts";
+  } else {
+    msgEl.textContent = "";
+  }
+
+  if(game.state!=="over"){
+    spawn();
+  }
+  render();
+}
+
+/* ------------------------------------------------------------------ *
+ *  Rendering
+ * ------------------------------------------------------------------ */
+function render(){
+  var g = game.grid;
+  for(var r=0;r<ROWS;r++){
+    for(var c=0;c<COLS;c++){
+      var cell = cells[r*COLS+c];
+      var color = g ? g[r][c] : null;
+      var isCur = game.cur && game.state!=="idle" && game.cur.r===r && game.cur.c===c;
+      var cls = "cell";
+      if(color){ cls += " filled c-"+color; }
+      if(isCur){ cls += " falling c-"+game.cur.color; }
+      cell.className = cls;
+      cell.textContent = color ? SYMBOL[color] : (isCur ? SYMBOL[game.cur.color] : "");
+    }
+  }
+  scoreEl.textContent = game.score;
+  bestEl.textContent = game.best;
+  nextEl.innerHTML = "";
+  if(game.next){
+    var chip=document.createElement("span");
+    chip.className="chip c-"+game.next;
+    chip.textContent=SYMBOL[game.next];
+    nextEl.appendChild(chip);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Game loop (time-based gravity)
+ * ------------------------------------------------------------------ */
+function tick(now){
+  if(game.state==="running"){
+    var interval = game.softDrop ? 45 : 620;
+    if(now - game.lastTick >= interval){
+      game.lastTick = now;
+      softStep();
+    }
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+/* ------------------------------------------------------------------ *
+ *  Controls
+ * ------------------------------------------------------------------ */
+function setPaused(p){
+  if(game.state!=="running" && game.state!=="paused") return;
+  if(p && game.state==="running"){
+    game.state="paused";
+    btnPause.textContent="Resume";
+    msgEl.textContent="Paused.";
+    if(ac) ac.suspend();               // pause silences soundtrack + sfx
+  } else if(!p && game.state==="paused"){
+    game.state="running";
+    btnPause.textContent="Pause";
+    msgEl.textContent="";
+    game.lastTick = performance.now();
+    if(ac) ac.resume();
+    loopClock = ac ? ac.currentTime + 0.1 : 0;   // resync loop to frozen clock
+  }
+}
+
+var btnStart=document.getElementById("btnStart");
+var btnPause=document.getElementById("btnPause");
+var btnRestart=document.getElementById("btnRestart");
+var btnMute=document.getElementById("btnMute");
+
+btnStart.addEventListener("click", function(){
+  initAudio();                          // Start click unlocks audio
+  if(ac) ac.resume();
+  if(game.state!=="paused"){ newGame(); }
+  btnPause.textContent="Pause";
+});
+btnRestart.addEventListener("click", function(){
+  initAudio();
+  if(ac) ac.resume();
+  newGame();
+  btnPause.textContent="Pause";
+});
+btnPause.addEventListener("click", function(){
+  setPaused(game.state==="running");
+});
+btnMute.addEventListener("click", function(){
+  muted = !muted;
+  btnMute.textContent = muted ? "Unmute" : "Mute";
+  if(master && ac){
+    master.gain.cancelScheduledValues(ac.currentTime);
+    master.gain.setTargetAtTime(muted ? 0 : 0.6, ac.currentTime, 0.02);
+  }
+});
+
+/* keyboard */
+document.addEventListener("keydown", function(e){
+  switch(e.code){
+    case "ArrowLeft":  move(-1); e.preventDefault(); break;
+    case "ArrowRight": move(1);  e.preventDefault(); break;
+    case "ArrowDown":  if(!game.softDrop){ game.softDrop=true; game.lastTick=performance.now()-500; } e.preventDefault(); break;
+    case "Space":      hardDrop(); e.preventDefault(); break;
+    case "Enter":      if(game.state==="idle"||game.state==="over") btnStart.click(); break;
+    case "KeyP":       setPaused(game.state==="running"); break;
+  }
+});
+document.addEventListener("keyup", function(e){
+  if(e.code==="ArrowDown") game.softDrop=false;
+});
+
+/* touch buttons — pointerdown for instant response */
+function holdButton(id, onDown, onUp){
+  var el=document.getElementById(id);
+  el.addEventListener("pointerdown", function(e){ e.preventDefault(); onDown(); });
+  if(onUp){
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    el.addEventListener("pointerleave", onUp);
+  }
+}
+holdButton("tLeft",  function(){ move(-1); });
+holdButton("tRight", function(){ move(1); });
+holdButton("tDown",  function(){ game.softDrop=true; game.lastTick=performance.now()-500; },
+                             function(){ game.softDrop=false; });
+holdButton("tDrop",  function(){ hardDrop(); });
+
+render();
+})();
+</script>
+</body>
+</html>
