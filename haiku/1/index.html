@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lantern Shift</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;color:#e8ecff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;padding:12px;display:flex;justify-content:center;background:radial-gradient(ellipse at top,#1d2446 0%,#0a0d1a 65%) fixed}
+.app{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:center;width:100%;max-width:960px}
+#board{display:block;width:min(calc(100vw - 24px),calc((100vh - 24px) * 7 / 12),460px);height:auto;aspect-ratio:7/12;border-radius:14px;border:2px solid #2a3360;background:#0b0f1f;touch-action:none}
+.panel{width:min(100%,280px);display:flex;flex-direction:column;gap:12px}
+h1{font-size:24px;margin:0;letter-spacing:.04em}
+.card{background:#151b33;border:1px solid #242d55;border-radius:12px;padding:10px 12px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.label{font-size:12px;text-transform:uppercase;color:#9aa5d1;letter-spacing:.08em}
+.stat b{display:block;font-size:28px;font-variant-numeric:tabular-nums}
+.nextRow{display:flex;align-items:center;gap:12px}
+#next{width:84px;height:84px;border-radius:10px;background:#0b0f1f;flex:none}
+#status{min-height:2.6em;font-size:14px;color:#cfd7f5;line-height:1.4}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit;font-weight:600;color:#eef1ff;background:#26305c;border:1px solid #3a4680;border-radius:10px;padding:10px 8px;cursor:pointer;min-height:44px}
+button:hover:not(:disabled){background:#2f3a70}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
+.pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.pad button{font-size:22px;min-height:56px}
+.pad .drop{grid-column:1 / -1;font-size:16px;min-height:50px;background:#3b2f63}
+.legend{font-size:14px;line-height:1.8}
+.help{font-size:12px;color:#9aa5d1;margin:0;line-height:1.5}
+@media (max-width:520px){body{padding:8px}.panel{width:100%}}
+</style>
+</head>
+<body>
+<div class="app">
+  <canvas id="board" aria-label="Lantern Shift board, 7 columns by 12 rows"></canvas>
+
+  <aside class="panel">
+    <h1>Lantern Shift</h1>
+
+    <div class="card stats">
+      <div class="stat"><span class="label">Score</span><b id="score">0</b></div>
+      <div class="stat"><span class="label">Best chain</span><b id="best">0</b></div>
+    </div>
+
+    <div class="card nextRow">
+      <canvas id="next" aria-label="Next lantern"></canvas>
+      <div>
+        <div class="label">Next</div>
+        <div id="status" role="status">Press Start to play.</div>
+      </div>
+    </div>
+
+    <div class="btns">
+      <button id="startBtn" type="button">Start</button>
+      <button id="pauseBtn" type="button" disabled>Pause</button>
+      <button id="restartBtn" type="button">Restart</button>
+      <button id="muteBtn" type="button" aria-pressed="false">Mute</button>
+    </div>
+
+    <div class="pad" aria-label="Touch controls">
+      <button id="leftBtn" type="button" aria-label="Move left">&#9664;</button>
+      <button id="downBtn" type="button" aria-label="Soft drop">&#9660;</button>
+      <button id="rightBtn" type="button" aria-label="Move right">&#9654;</button>
+      <button id="dropBtn" class="drop" type="button">Drop and lock</button>
+    </div>
+
+    <div class="card legend">
+      <span style="color:#ff6b57">&#9679;</span> Ember (circle)<br>
+      <span style="color:#4fb3ff">&#9670;</span> Tide (diamond)<br>
+      <span style="color:#6fd46a">&#9650;</span> Moss (triangle)<br>
+      <span style="color:#ffd23f">&#9632;</span> Sun (square)<br>
+      <span style="color:#c08bff">&#9733;</span> Violet (star)
+    </div>
+
+    <p class="help">Keys: &larr; &rarr; move &middot; &darr; soft drop &middot; Space lock &middot; P pause &middot; M mute.</p>
+    <p class="help">Four or more lanterns of one color joined side to side (not diagonally) clear. Columns then fall and chains continue.</p>
+  </aside>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- constants ---------- */
+const COLS = 7, ROWS = 12, CELL = 56, NEXT_SIZE = 84;
+const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+const COLOR_INFO = {
+  ember:  { hex: '#ff6b57', shape: 'circle' },
+  tide:   { hex: '#4fb3ff', shape: 'diamond' },
+  moss:   { hex: '#6fd46a', shape: 'triangle' },
+  sun:    { hex: '#ffd23f', shape: 'square' },
+  violet: { hex: '#c08bff', shape: 'star' }
+};
+const COLOR_KEYS = Object.keys(COLOR_INFO);
+
+/* ---------- shared resolution logic (used by the game and window.lanternShift) ---------- */
+function findClearGroups(board) {
+  const seen = board.map(row => row.map(() => false));
+  const groups = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const color = board[r][c];
+      if (color === null || seen[r][c]) continue;
+      const stack = [[r, c]];
+      const cells = [];
+      seen[r][c] = true;
+      while (stack.length) {
+        const [y, x] = stack.pop();
+        cells.push([y, x]);
+        for (const [dy, dx] of DIRS) {
+          const ny = y + dy, nx = x + dx;
+          if (ny < 0 || nx < 0 || ny >= ROWS || nx >= COLS) continue;
+          if (seen[ny][nx] || board[ny][nx] !== color) continue;
+          seen[ny][nx] = true;
+          stack.push([ny, nx]);
+        }
+      }
+      if (cells.length >= 4) groups.push(cells);
+    }
+  }
+  return groups;
+}
+
+function applyGravity(board) {
+  for (let c = 0; c < COLS; c++) {
+    const column = [];
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (board[r][c] !== null) column.push(board[r][c]);
+    }
+    for (let r = ROWS - 1, i = 0; r >= 0; r--, i++) {
+      board[r][c] = i < column.length ? column[i] : null;
+    }
+  }
+}
+
+// Works on a copy; the input is never mutated. Gravity runs only after a wave clears.
+function resolveCore(input) {
+  const board = input.map(row => row.slice());
+  const waves = [];
+  const cleared = [];
+  let score = 0;
+  for (let wave = 1; ; wave++) {
+    const groups = findClearGroups(board);
+    if (groups.length === 0) break;
+    const cells = groups.flat();
+    for (const [r, c] of cells) board[r][c] = null;
+    waves.push(cells.length);
+    score += 10 * cells.length * wave;
+    cleared.push(cells);
+    applyGravity(board);
+  }
+  return { board, waves, score, cleared };
+}
+
+function resolveBoard(board) {
+  if (!Array.isArray(board) || board.length !== ROWS ||
+      board.some(row => !Array.isArray(row) || row.length !== COLS)) {
+    throw new TypeError('board must be 12 rows of 7 columns');
+  }
+  const res = resolveCore(board);
+  return { board: res.board, waves: res.waves, score: res.score };
+}
+
+/* ---------- audio: FM synthesis + gentle loop ---------- */
+let ctx = null, master = null, sfxBus = null, musicBus = null;
+let muted = false;
+let musicRunning = false, musicStep = 0, nextNoteTime = 0, musicNodes = [];
+const STEP = 60 / 110 / 2; // eighth notes at 110 BPM
+const MELODY = [440, null, 523.25, 587.33, 659.25, null, 523.25, null,
+                392, null, 440, 523.25, 587.33, null, 523.25, null];
+const BASS   = [110, null, null, null, 110, null, null, null,
+                98, null, null, null, 87.31, null, 98, null];
+const PENT = [523.25, 587.33, 659.25, 783.99, 880];
+
+function ensureAudio() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.9;
+    master.connect(ctx.destination);
+    sfxBus = ctx.createGain();
+    sfxBus.gain.value = 0.5;
+    sfxBus.connect(master);
+    musicBus = ctx.createGain();
+    musicBus.gain.value = 0;
+    musicBus.connect(master);
+    setInterval(scheduleMusic, 25);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  return true;
+}
+
+// FM voice: modulator oscillator -> depth gain -> carrier.frequency
+function fmVoice(bus, t, freq, o) {
+  const dur = o.dur, end = t + dur + 0.06;
+  const modF = freq * o.ratio;
+  const car = ctx.createOscillator();
+  car.type = 'sine';
+  car.frequency.setValueAtTime(freq, t);
+  const mod = ctx.createOscillator();
+  mod.type = 'sine';
+  mod.frequency.setValueAtTime(modF, t);
+  const depth = ctx.createGain();
+  depth.gain.setValueAtTime(o.index * modF, t);
+  depth.gain.exponentialRampToValueAtTime(Math.max(0.0001, o.indexEnd * modF), t + dur);
+  mod.connect(depth);
+  depth.connect(car.frequency);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(o.peak, t + o.attack);
+  env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  car.connect(env);
+  env.connect(bus);
+  car.start(t); mod.start(t);
+  car.stop(end); mod.stop(end);
+  if (bus === musicBus) musicNodes.push({ car, mod, end });
+}
+
+function playMusicStep(s, t) {
+  const m = MELODY[s];
+  if (m) fmVoice(musicBus, t, m, { ratio: 2, index: 0.6, indexEnd: 0.05, dur: 0.42, peak: 0.2, attack: 0.012 });
+  const b = BASS[s];
+  if (b) fmVoice(musicBus, t, b, { ratio: 1, index: 0.4, indexEnd: 0.05, dur: 0.5, peak: 0.32, attack: 0.015 });
+  if (s === 0 || s === 8) fmVoice(musicBus, t, 880, { ratio: 3.5, index: 1.0, indexEnd: 0.1, dur: 0.8, peak: 0.05, attack: 0.02 });
+}
+
+function scheduleMusic() {
+  if (!ctx || !musicRunning) return;
+  const now = ctx.currentTime;
+  if (nextNoteTime < now) nextNoteTime = now + 0.05;
+  while (nextNoteTime < now + 0.15) {
+    playMusicStep(musicStep, nextNoteTime);
+    nextNoteTime += STEP;
+    musicStep = (musicStep + 1) % MELODY.length;
+  }
+  musicNodes = musicNodes.filter(n => n.end > now);
+}
+
+function setMusic(on) {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  musicBus.gain.cancelScheduledValues(now);
+  musicBus.gain.setValueAtTime(musicBus.gain.value, now);
+  if (on && !musicRunning) {
+    musicRunning = true;
+    musicStep = 0;
+    nextNoteTime = now + 0.08;
+    musicBus.gain.setTargetAtTime(0.32, now, 0.1);
+  } else if (!on && musicRunning) {
+    musicRunning = false;
+    musicBus.gain.setTargetAtTime(0, now, 0.03);
+    const stopAt = now + 0.15;
+    for (const n of musicNodes) {
+      if (n.end > now) {
+        try { n.car.stop(stopAt); n.mod.stop(stopAt); } catch (e) { /* already stopped */ }
+      }
+    }
+    musicNodes = [];
+  }
+}
+
+function sfxPlace() {
+  if (!ctx) return;
+  fmVoice(sfxBus, ctx.currentTime, 392, { ratio: 1.5, index: 2.5, indexEnd: 0.15, dur: 0.16, peak: 0.3, attack: 0.004 });
+}
+
+function sfxClear(waves) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + 0.02;
+  waves.slice(0, 6).forEach((_, k) => {
+    const t = t0 + k * 0.12;
+    const f = PENT[k % PENT.length];
+    fmVoice(sfxBus, t, f, { ratio: 3.5, index: 2.2, indexEnd: 0.2, dur: 0.4, peak: 0.25, attack: 0.005 });
+    fmVoice(sfxBus, t, f / 2, { ratio: 2, index: 1.0, indexEnd: 0.1, dur: 0.5, peak: 0.12, attack: 0.01 });
+  });
+}
+
+function sfxStart() {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + 0.02;
+  [523.25, 783.99].forEach((f, i) =>
+    fmVoice(sfxBus, t0 + i * 0.12, f, { ratio: 2, index: 0.8, indexEnd: 0.1, dur: 0.35, peak: 0.2, attack: 0.008 }));
+}
+
+function sfxOver() {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + 0.02;
+  [392, 311.13, 261.63, 196].forEach((f, i) =>
+    fmVoice(sfxBus, t0 + i * 0.24, f, { ratio: 1.25, index: 1.6, indexEnd: 0.1, dur: 0.45, peak: 0.25, attack: 0.01 }));
+}
+
+/* ---------- game state ---------- */
+let grid = null, cur = null, nextColor = null;
+let score = 0, bestChain = 0, state = 'idle';
+let fallAcc = 0, lastTs = 0, status = 'Press Start to play.';
+let flashCells = [], flashAt = 0;
+
+const boardCanvas = document.getElementById('board');
+const bctx = boardCanvas.getContext('2d');
+const nextCanvas = document.getElementById('next');
+const nctx = nextCanvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const statusEl = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const restartBtn = document.getElementById('restartBtn');
+const muteBtn = document.getElementById('muteBtn');
+let dpr = 1;
+
+function emptyGrid() {
+  return Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+}
+function randColor() {
+  return COLOR_KEYS[Math.floor(Math.random() * COLOR_KEYS.length)];
+}
+function setStatus(msg) { status = msg; }
+
+function spawn() {
+  if (grid[0][3] !== null) { gameOver(); return; }
+  cur = { r: 0, c: 3, color: nextColor };
+  nextColor = randColor();
+  fallAcc = 0;
+}
+
+function gameOver() {
+  state = 'over';
+  cur = null;
+  setMusic(false);
+  sfxOver();
+  setStatus('Game over. A new lantern could not enter. Press Restart.');
+  updateHud();
+}
+
+function newGame() {
+  ensureAudio();
+  grid = emptyGrid();
+  score = 0;
+  flashCells = [];
+  fallAcc = 0;
+  nextColor = randColor();
+  state = 'playing';
+  setStatus('Lanterns are rising. Link four of a color!');
+  spawn();
+  setMusic(true);
+  sfxStart();
+  updateHud();
+}
+
+function startGame() {
+  ensureAudio();
+  if (state === 'idle' || state === 'over') newGame();
+}
+
+function togglePause() {
+  ensureAudio();
+  if (state === 'playing') {
+    state = 'paused';
+    setMusic(false);
+    setStatus('Paused.');
+  } else if (state === 'paused') {
+    state = 'playing';
+    setMusic(true);
+    setStatus('Back to it!');
+  }
+  updateHud();
+}
+
+function toggleMute() {
+  ensureAudio();
+  muted = !muted;
+  if (master) {
+    const now = ctx.currentTime;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setTargetAtTime(muted ? 0 : 0.9, now, 0.03);
+  }
+  updateHud();
+}
+
+function canFall() {
+  return cur.r + 1 < ROWS && grid[cur.r + 1][cur.c] === null;
+}
+
+function sideStep(dc) {
+  const nc = cur.c + dc;
+  if (nc < 0 || nc >= COLS) return;
+  if (grid[cur.r][nc] !== null) return;
+  cur.c = nc;
+}
+
+function lockPiece() {
+  let r = cur.r;
+  const c = cur.c;
+  while (r + 1 < ROWS && grid[r + 1][c] === null) r++;
+  grid[r][c] = cur.color;
+  cur = null;
+  sfxPlace();
+  const res = resolveCore(grid);
+  grid = res.board;
+  if (res.waves.length > 0) {
+    score += res.score;
+    bestChain = Math.max(bestChain, res.waves.length);
+    flashCells = res.cleared.flat();
+    flashAt = performance.now();
+    sfxClear(res.waves);
+    setStatus(`Chain of ${res.waves.length} wave${res.waves.length > 1 ? 's' : ''}, +${res.score}`);
+  } else {
+    setStatus('Placed.');
+  }
+  spawn();
+  updateHud();
+}
+
+function act(a) {
+  if (state !== 'playing' || !cur) return;
+  if (a === 'left') sideStep(-1);
+  else if (a === 'right') sideStep(1);
+  else if (a === 'down') {
+    if (canFall()) { cur.r++; fallAcc = 0; }
+    else lockPiece();
+  } else if (a === 'drop') {
+    lockPiece();
+  }
+}
+
+function update(dt) {
+  fallAcc += dt;
+  const interval = Math.max(230, 700 - Math.floor(score / 400) * 60);
+  while (state === 'playing' && cur && fallAcc >= interval) {
+    fallAcc -= interval;
+    if (canFall()) cur.r++;
+    else lockPiece();
+  }
+}
+
+/* ---------- drawing ---------- */
+function drawLantern(g, cx, cy, r, key, alpha = 1) {
+  const info = COLOR_INFO[key];
+  g.save();
+  g.globalAlpha = alpha;
+  g.beginPath();
+  switch (info.shape) {
+    case 'circle':
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      break;
+    case 'diamond':
+      g.moveTo(cx, cy - r * 1.1); g.lineTo(cx + r * 1.1, cy);
+      g.lineTo(cx, cy + r * 1.1); g.lineTo(cx - r * 1.1, cy);
+      g.closePath();
+      break;
+    case 'triangle':
+      g.moveTo(cx, cy - r * 1.1); g.lineTo(cx + r * 1.05, cy + r * 0.8);
+      g.lineTo(cx - r * 1.05, cy + r * 0.8);
+      g.closePath();
+      break;
+    case 'square':
+      g.rect(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8);
+      break;
+    case 'star':
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? r * 1.15 : r * 0.5;
+        const a = -Math.PI / 2 + i * Math.PI / 5;
+        const x = cx + Math.cos(a) * rad, y = cy + Math.sin(a) * rad;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.closePath();
+      break;
+  }
+  g.fillStyle = info.hex;
+  g.fill();
+  g.lineWidth = 2.5;
+  g.strokeStyle = '#0b0f1f';
+  g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.beginPath();
+  g.arc(cx - r * 0.3, cy - r * 0.35, r * 0.16, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+
+function cellX(c) { return c * CELL + CELL / 2; }
+function cellY(r) { return r * CELL + CELL / 2; }
+
+function drawBoard() {
+  const g = bctx, W = COLS * CELL, H = ROWS * CELL;
+  const R = CELL * 0.34;
+  g.fillStyle = '#0b0f1f';
+  g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(255,255,255,0.05)';
+  g.lineWidth = 1;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) g.strokeRect(c * CELL + 0.5, r * CELL + 0.5, CELL - 1, CELL - 1);
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (grid[r][c] !== null) drawLantern(g, cellX(c), cellY(r), R, grid[r][c]);
+    }
+  }
+  if (cur) {
+    let lr = cur.r;
+    while (lr + 1 < ROWS && grid[lr + 1][cur.c] === null) lr++;
+    if (lr !== cur.r) drawLantern(g, cellX(cur.c), cellY(lr), R, cur.color, 0.25);
+    drawLantern(g, cellX(cur.c), cellY(cur.r), R, cur.color);
+  }
+  const age = performance.now() - flashAt;
+  if (flashCells.length && age < 400) {
+    g.fillStyle = `rgba(255,255,255,${(0.55 * (1 - age / 400)).toFixed(3)})`;
+    for (const [r, c] of flashCells) g.fillRect(c * CELL + 4, r * CELL + 4, CELL - 8, CELL - 8);
+  }
+  if (state !== 'playing') {
+    g.fillStyle = 'rgba(5,7,15,0.62)';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff';
+    g.textAlign = 'center';
+    g.font = 'bold 30px system-ui, sans-serif';
+    const title = state === 'idle' ? 'Press Start' : state === 'paused' ? 'Paused' : 'Game over';
+    g.fillText(title, W / 2, H / 2 - 10);
+    g.font = '16px system-ui, sans-serif';
+    g.fillStyle = '#b9c2e6';
+    const sub = state === 'idle' ? 'Tap Start to unlock sound and play'
+      : state === 'paused' ? 'Press P or Pause to resume'
+      : `Final score ${score}. Press Restart to try again`;
+    g.fillText(sub, W / 2, H / 2 + 26);
+  }
+}
+
+function drawNext() {
+  const g = nctx;
+  g.fillStyle = '#0b0f1f';
+  g.fillRect(0, 0, NEXT_SIZE, NEXT_SIZE);
+  if (nextColor) drawLantern(g, NEXT_SIZE / 2, NEXT_SIZE / 2, NEXT_SIZE * 0.24, nextColor);
+}
+
+function sizeCanvases() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  boardCanvas.width = COLS * CELL * dpr;
+  boardCanvas.height = ROWS * CELL * dpr;
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  nextCanvas.width = NEXT_SIZE * dpr;
+  nextCanvas.height = NEXT_SIZE * dpr;
+  nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function updateHud() {
+  scoreEl.textContent = String(score);
+  bestEl.textContent = String(bestChain);
+  statusEl.textContent = status;
+  const running = state === 'playing' || state === 'paused';
+  startBtn.disabled = running;
+  pauseBtn.disabled = !running;
+  pauseBtn.textContent = state === 'paused' ? 'Resume' : 'Pause';
+  muteBtn.textContent = muted ? 'Unmute' : 'Mute';
+  muteBtn.setAttribute('aria-pressed', String(muted));
+}
+
+function frame(ts) {
+  const dt = lastTs ? Math.min(100, ts - lastTs) : 0;
+  lastTs = ts;
+  if (state === 'playing') update(dt);
+  drawBoard();
+  drawNext();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- controls ---------- */
+function blurAfter(btn, fn) {
+  btn.addEventListener('click', () => { fn(); btn.blur(); });
+}
+blurAfter(startBtn, startGame);
+blurAfter(pauseBtn, togglePause);
+blurAfter(restartBtn, newGame);
+blurAfter(muteBtn, toggleMute);
+
+function holdable(id, action, repeat) {
+  const el = document.getElementById(id);
+  let t1 = null, t2 = null;
+  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; };
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    act(action);
+    if (repeat) t1 = setTimeout(() => { t2 = setInterval(() => act(action), 90); }, 260);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, stop));
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+holdable('leftBtn', 'left', true);
+holdable('rightBtn', 'right', true);
+holdable('downBtn', 'down', true);
+holdable('dropBtn', 'drop', false);
+
+window.addEventListener('keydown', e => {
+  const k = e.key;
+  if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowDown' || k === ' ') e.preventDefault();
+  if (k === 'ArrowLeft') act('left');
+  else if (k === 'ArrowRight') act('right');
+  else if (k === 'ArrowDown') act('down');
+  else if (k === ' ' && !e.repeat) act('drop');
+  else if (k === 'p' || k === 'P') togglePause();
+  else if (k === 'm' || k === 'M') toggleMute();
+});
+window.addEventListener('keyup', e => { if (e.key === ' ') e.preventDefault(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'playing') togglePause();
+});
+window.addEventListener('resize', sizeCanvases);
+
+/* ---------- boot ---------- */
+grid = emptyGrid();
+nextColor = randColor();
+sizeCanvases();
+updateHud();
+requestAnimationFrame(frame);
+
+window.lanternShift = Object.freeze({
+  resolveBoard,
+  colors: COLOR_KEYS.slice(),
+  getState: () => ({ state, score, bestChain })
+});
+})();
+</script>
+</body>
+</html>

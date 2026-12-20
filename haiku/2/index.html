@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lantern Shift</title>
+<style>
+:root{--ink:#f4f0ff;--muted:#b4a9d6;--panel:#1e1838;--line:#3c3366;--btn:#2b2353;--btnHi:#3f3577;--accent:#ffc96b}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% -10%,#33286a 0%,#16112b 55%,#0d0a1a 100%);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;justify-content:center;padding:14px}
+.app{display:grid;grid-template-columns:auto 240px;gap:20px;align-items:start}
+.stage{display:flex;flex-direction:column;align-items:center;gap:12px}
+#board{display:block;width:min(92vw,400px,calc((100vh - 150px) * 0.5833));height:auto;aspect-ratio:7/12;border-radius:14px;border:1px solid var(--line);box-shadow:0 10px 40px #0008;background:#120d26}
+.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:min(92vw,400px)}
+.pad{display:grid;grid-template-columns:1fr 1fr 1fr 1.6fr;gap:8px;width:min(92vw,400px)}
+button{font:inherit;color:var(--ink);background:var(--btn);border:1px solid var(--line);border-radius:10px;min-height:46px;padding:8px 6px;font-size:16px;font-weight:600;cursor:pointer;touch-action:manipulation}
+button:active{background:var(--btnHi)}
+.pad button{min-height:64px;font-size:24px}
+.pad button[data-act="drop"]{font-size:16px}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:22px;letter-spacing:.04em;color:var(--accent)}
+.stat{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:6px}
+.stat span,.next span,.legend-title{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.08em}
+.stat b{font-size:26px;font-variant-numeric:tabular-nums}
+.next{display:flex;flex-direction:column;align-items:center;gap:6px}
+#next{width:96px;height:96px;background:#120d26;border-radius:12px;border:1px solid var(--line)}
+.legend{display:flex;flex-direction:column;gap:6px}
+.lg{display:flex;align-items:center;gap:10px;font-size:14px;text-transform:capitalize}
+.lg canvas{width:26px;height:26px}
+.hint{font-size:12px;color:var(--muted);margin:0;line-height:1.5}
+@media (max-width:680px){
+  .app{grid-template-columns:1fr;justify-items:center;width:100%}
+  .side{width:min(92vw,400px)}
+  .stat b{font-size:22px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage">
+    <canvas id="board" width="448" height="768" aria-label="Lantern board"></canvas>
+    <div class="btns">
+      <button data-act="start" id="btnStart">Start</button>
+      <button data-act="pause" id="btnPause">Pause</button>
+      <button data-act="restart" id="btnRestart">Restart</button>
+      <button data-act="mute" id="btnMute">Mute</button>
+    </div>
+    <div class="pad" aria-label="Touch controls">
+      <button data-act="left" data-hold aria-label="Move left">&#9664;</button>
+      <button data-act="down" data-hold aria-label="Soft drop">&#9660;</button>
+      <button data-act="right" data-hold aria-label="Move right">&#9654;</button>
+      <button data-act="drop" aria-label="Lock lantern">Drop</button>
+    </div>
+  </main>
+  <aside class="side">
+    <h1>Lantern Shift</h1>
+    <div class="stat"><span>Score</span><b id="score">0</b></div>
+    <div class="stat"><span>Best chain</span><b id="best">0</b></div>
+    <div class="stat"><span>Last chain</span><b id="last">0</b></div>
+    <div class="next"><span>Next lantern</span><canvas id="next" width="120" height="120"></canvas></div>
+    <div>
+      <div class="legend-title">Lantern kinds</div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <p class="hint">Keys: &larr; &rarr; move, &darr; soft drop, Space lock, P pause, M mute, R restart, Enter start. Four or more same-colour lanterns that touch orthogonally (never diagonally) clear.</p>
+  </aside>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================
+   Constants and palette
+   ============================================================ */
+const COLS = 7, ROWS = 12, CELL = 64;
+const LOCK_MS = 500, FLASH_MS = 380, TEXT_MS = 800;
+const COLORS = {
+  red:    { fill: '#ff6b6b', shape: 'circle' },
+  amber:  { fill: '#ffc24d', shape: 'diamond' },
+  green:  { fill: '#5fd695', shape: 'triangle' },
+  blue:   { fill: '#5aa9ff', shape: 'square' },
+  violet: { fill: '#b68cff', shape: 'star' }
+};
+const COLOR_NAMES = Object.keys(COLORS);
+const GLYPH = '#1d1433';
+
+/* ============================================================
+   Pure resolution logic (shared by the game and the test hook)
+   ============================================================ */
+function cleanBoard(src) {
+  const out = [];
+  for (let r = 0; r < ROWS; r++) {
+    const row = [];
+    for (let c = 0; c < COLS; c++) {
+      const v = src && Array.isArray(src[r]) ? src[r][c] : null;
+      row.push(typeof v === 'string' && v.length ? v : null);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+// Every orthogonally connected same-colour group of size >= 4, computed on one snapshot.
+function findClearCells(b) {
+  const seen = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const out = [];
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const color = b[r][c];
+      if (!color || seen[r][c]) continue;
+      const group = [];
+      const stack = [[r, c]];
+      seen[r][c] = true;
+      while (stack.length) {
+        const [y, x] = stack.pop();
+        group.push([y, x]);
+        for (const [dy, dx] of dirs) {
+          const ny = y + dy, nx = x + dx;
+          if (ny < 0 || ny >= ROWS || nx < 0 || nx >= COLS) continue;
+          if (seen[ny][nx] || b[ny][nx] !== color) continue;
+          seen[ny][nx] = true;
+          stack.push([ny, nx]);
+        }
+      }
+      if (group.length >= 4) out.push(...group);
+    }
+  }
+  return out;
+}
+
+// Compact each column downward, preserving order.
+function applyGravity(b) {
+  for (let c = 0; c < COLS; c++) {
+    let write = ROWS - 1;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      if (b[r][c] !== null) {
+        const v = b[r][c];
+        b[r][c] = null;
+        b[write][c] = v;
+        write--;
+      }
+    }
+  }
+}
+
+// Resolve waves until stable. Gravity is applied only after a wave clears.
+function resolveDetailed(input) {
+  const b = cleanBoard(input);
+  const waves = [];
+  const steps = [];
+  let score = 0;
+  for (;;) {
+    const cells = findClearCells(b);
+    if (!cells.length) break;
+    const waveNo = waves.length + 1;
+    score += 10 * cells.length * waveNo;
+    waves.push(cells.length);
+    steps.push(cells.map(([r, c]) => ({ r, c, color: b[r][c] })));
+    for (const [r, c] of cells) b[r][c] = null;
+    applyGravity(b);
+  }
+  return { board: b, waves, score, steps };
+}
+
+function resolveBoard(board) {
+  const res = resolveDetailed(board);
+  return { board: res.board, waves: res.waves, score: res.score };
+}
+
+window.lanternShift = Object.freeze({ resolveBoard });
+
+/* ============================================================
+   Audio: FM synthesis (modulator -> carrier frequency) + loop
+   ============================================================ */
+let AC = null, actx = null, masterG = null, musicG = null, sfxG = null;
+let muted = false;
+let musicOn = false;
+let nextNoteTime = 0, stepNo = 0, schedTimer = null;
+
+const BPM = 100;
+const STEP = 60 / BPM / 4; // sixteenth-note step
+const NOTE_BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function nf(name) {
+  const m = /^([A-G])(#|b)?(\d)$/.exec(name);
+  const semi = NOTE_BASE[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0);
+  const midi = (parseInt(m[3], 10) + 1) * 12 + semi;
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+// 32 steps; '.' is a rest. Melody and bass share the same length.
+const MEL = 'A4 . C5 . E5 . D5 . C5 . A4 . G4 . A4 . C5 . E5 . G5 . E5 . D5 . C5 . B4 . A4 .'.split(' ');
+const BASS = 'A2 . . . F2 . . . C3 . . . G2 . . . A2 . . . F2 . . . G2 . . . E2 . . .'.split(' ');
+
+function ensureAudio() {
+  if (!actx) {
+    AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    actx = new AC();
+    masterG = actx.createGain();
+    masterG.gain.value = muted ? 0 : 0.85;
+    masterG.connect(actx.destination);
+    musicG = actx.createGain();
+    musicG.gain.value = 0.5;
+    musicG.connect(masterG);
+    sfxG = actx.createGain();
+    sfxG.gain.value = 0.6;
+    sfxG.connect(masterG);
+  }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  return true;
+}
+
+// One FM voice: modulator oscillator drives the carrier's frequency through a depth gain.
+function fmVoice(when, freq, dur, o) {
+  const car = actx.createOscillator();
+  const mod = actx.createOscillator();
+  const modGain = actx.createGain();
+  const amp = actx.createGain();
+  const modFreq = freq * o.ratio;
+
+  car.type = 'sine';
+  mod.type = 'sine';
+  car.frequency.setValueAtTime(freq, when);
+  mod.frequency.setValueAtTime(modFreq, when);
+
+  // Modulation index I means peak frequency deviation = I * modulator frequency.
+  const d0 = Math.max(0.0001, o.index0 * modFreq);
+  const d1 = Math.max(0.0001, o.index1 * modFreq);
+  modGain.gain.setValueAtTime(d0, when);
+  modGain.gain.exponentialRampToValueAtTime(d1, when + dur);
+
+  mod.connect(modGain);
+  modGain.connect(car.frequency);
+
+  const a = o.attack || 0.005;
+  amp.gain.setValueAtTime(0.0001, when);
+  amp.gain.exponentialRampToValueAtTime(o.gain, when + a);
+  amp.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+  car.connect(amp);
+  amp.connect(o.bus);
+
+  const end = when + dur + 0.05;
+  car.start(when);
+  mod.start(when);
+  car.stop(end);
+  mod.stop(end);
+}
+
+function sfxPlace() {
+  if (!actx) return;
+  const t = actx.currentTime + 0.01;
+  fmVoice(t, 620, 0.22, { ratio: 1.5, index0: 3, index1: 0.3, gain: 0.16, bus: sfxG, attack: 0.003 });
+}
+
+function sfxClear(waves) {
+  if (!actx) return;
+  const t0 = actx.currentTime + 0.01;
+  const scale = [523.25, 659.25, 783.99, 1046.5];
+  waves.forEach((n, i) => {
+    const t = t0 + i * 0.22;
+    const base = scale[(i + n) % scale.length];
+    fmVoice(t, base, 0.5, { ratio: 2, index0: 3.5, index1: 0.4, gain: 0.14, bus: sfxG, attack: 0.004 });
+    fmVoice(t + 0.06, base * 1.5, 0.4, { ratio: 3, index0: 1.5, index1: 0.2, gain: 0.06, bus: sfxG, attack: 0.004 });
+  });
+}
+
+function sfxGameOver() {
+  if (!actx) return;
+  const t0 = actx.currentTime + 0.01;
+  [523.25, 392, 311.13].forEach((f, i) => {
+    fmVoice(t0 + i * 0.28, f, 0.6, { ratio: 1.4, index0: 1.5, index1: 0.2, gain: 0.12, bus: sfxG, attack: 0.01 });
+  });
+}
+
+function scheduleMusic() {
+  if (!musicOn || !actx || actx.state !== 'running') return;
+  if (nextNoteTime < actx.currentTime) nextNoteTime = actx.currentTime + 0.05;
+  const horizon = actx.currentTime + 0.12;
+  while (nextNoteTime < horizon) {
+    const m = MEL[stepNo], b = BASS[stepNo];
+    if (m !== '.') {
+      fmVoice(nextNoteTime, nf(m), STEP * 2.6,
+        { ratio: 2, index0: 1.4, index1: 0.15, gain: 0.08, bus: musicG, attack: 0.01 });
+    }
+    if (b !== '.') {
+      fmVoice(nextNoteTime, nf(b), STEP * 4,
+        { ratio: 1, index0: 0.6, index1: 0.05, gain: 0.14, bus: musicG, attack: 0.02 });
+    }
+    nextNoteTime += STEP;
+    stepNo = (stepNo + 1) % MEL.length;
+  }
+}
+
+function startMusic() {
+  if (!ensureAudio()) return;
+  musicOn = true;
+  nextNoteTime = actx.currentTime + 0.08;
+  stepNo = 0;
+  if (!schedTimer) schedTimer = setInterval(scheduleMusic, 25);
+}
+
+function stopMusic() { musicOn = false; }
+
+function suspendAudio() {
+  if (actx && actx.state === 'running') actx.suspend().catch(() => {});
+}
+
+/* ============================================================
+   Game state
+   ============================================================ */
+let state = 'idle'; // idle | playing | paused | over
+let board = cleanBoard(null);
+let piece = null;   // {col, row, color}
+let next = randColor();
+let score = 0, best = 0, lastChain = 0, locks = 0;
+let fallAcc = 0, lockAcc = 0;
+let effects = [];
+
+function randColor() { return COLOR_NAMES[Math.floor(Math.random() * COLOR_NAMES.length)]; }
+function fallInterval() { return Math.max(260, 900 - locks * 18); }
+function free(c, r) { return c >= 0 && c < COLS && r >= 0 && r < ROWS && board[r][c] === null; }
+
+function resetGame() {
+  board = cleanBoard(null);
+  score = 0; lastChain = 0; locks = 0;
+  fallAcc = 0; lockAcc = 0;
+  effects = [];
+  piece = null;
+  next = randColor();
+  spawn();
+}
+
+function spawn() {
+  piece = { col: 3, row: 0, color: next };
+  next = randColor();
+  if (board[0][3] !== null) gameOver();
+}
+
+function gameOver() {
+  state = 'over';
+  piece = null;
+  stopMusic();
+  sfxGameOver();
+  updateHUD();
+}
+
+function startGame() {
+  ensureAudio();
+  resetGame();
+  state = 'playing';
+  startMusic();
+  updateHUD();
+}
+
+function togglePause() {
+  if (state === 'playing') {
+    state = 'paused';
+    suspendAudio();
+  } else if (state === 'paused') {
+    state = 'playing';
+    ensureAudio();
+  }
+  updateHUD();
+}
+
+function toggleMute() {
+  muted = !muted;
+  if (actx) masterG.gain.setTargetAtTime(muted ? 0 : 0.85, actx.currentTime, 0.03);
+  updateHUD();
+}
+
+function move(dc) {
+  if (state !== 'playing' || !piece) return;
+  if (free(piece.col + dc, piece.row)) { piece.col += dc; lockAcc = 0; }
+}
+
+function softDrop() {
+  if (state !== 'playing' || !piece) return;
+  if (free(piece.col, piece.row + 1)) { piece.row++; fallAcc = 0; lockAcc = 0; }
+}
+
+function hardDrop() {
+  if (state !== 'playing' || !piece) return;
+  while (free(piece.col, piece.row + 1)) piece.row++;
+  lockPiece();
+}
+
+function lockPiece() {
+  const p = piece;
+  piece = null;
+  lockAcc = 0; fallAcc = 0;
+
+  const pre = cleanBoard(board);
+  pre[p.row][p.col] = p.color;
+  const res = resolveDetailed(pre);
+  board = res.board;
+  locks++;
+
+  if (res.waves.length) {
+    lastChain = res.waves.length;
+    best = Math.max(best, lastChain);
+    score += res.score;
+    res.steps.forEach((cells, i) => {
+      effects.push({ kind: 'flash', cells, t: -i * 220, dur: FLASH_MS });
+    });
+    effects.push({ kind: 'text', x: p.col, y: p.row, text: '+' + res.score, t: 0, dur: TEXT_MS });
+    sfxClear(res.waves);
+  } else {
+    lastChain = 0;
+    sfxPlace();
+  }
+
+  spawn();
+  updateHUD();
+}
+
+function act(a) {
+  switch (a) {
+    case 'left': move(-1); break;
+    case 'right': move(1); break;
+    case 'down': softDrop(); break;
+    case 'drop': hardDrop(); break;
+    case 'start':
+      if (state === 'paused') togglePause();
+      else if (state !== 'playing') startGame();
+      break;
+    case 'pause': togglePause(); break;
+    case 'restart': startGame(); break;
+    case 'mute': toggleMute(); break;
+  }
+}
+
+function update(dt) {
+  for (const e of effects) e.t += dt;
+  effects = effects.filter(e => e.t < e.dur);
+  if (state !== 'playing' || !piece) return;
+
+  fallAcc += dt;
+  if (fallAcc >= fallInterval()) {
+    fallAcc = 0;
+    if (free(piece.col, piece.row + 1)) piece.row++;
+  }
+  if (free(piece.col, piece.row + 1)) {
+    lockAcc = 0;
+  } else {
+    lockAcc += dt;
+    if (lockAcc >= LOCK_MS) lockPiece();
+  }
+}
+
+/* ============================================================
+   Rendering
+   ============================================================ */
+const boardCv = document.getElementById('board');
+const bg = boardCv.getContext('2d');
+const nextCv = document.getElementById('next');
+const ng = nextCv.getContext('2d');
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function shapePath(ctx, shape, cx, cy, r) {
+  ctx.beginPath();
+  if (shape === 'circle') {
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  } else if (shape === 'diamond') {
+    ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+  } else if (shape === 'triangle') {
+    ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r * 0.92, cy + r * 0.72); ctx.lineTo(cx - r * 0.92, cy + r * 0.72);
+    ctx.closePath();
+  } else if (shape === 'square') {
+    ctx.rect(cx - r * 0.78, cy - r * 0.78, r * 1.56, r * 1.56);
+  } else { // star
+    for (let i = 0; i < 10; i++) {
+      const rad = i % 2 ? r * 0.46 : r;
+      const a = -Math.PI / 2 + i * Math.PI / 5;
+      const x = cx + Math.cos(a) * rad, y = cy + Math.sin(a) * rad;
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+  }
+}
+
+function drawTile(ctx, x, y, s, color, alpha = 1, glow = false) {
+  const def = COLORS[color];
+  if (!def) return;
+  const pad = s * 0.09, w = s - pad * 2, x0 = x + pad, y0 = y + pad, rad = w * 0.28;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (glow) { ctx.shadowColor = def.fill; ctx.shadowBlur = s * 0.35; }
+  roundRectPath(ctx, x0, y0, w, w, rad);
+  ctx.fillStyle = def.fill;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  const hg = ctx.createRadialGradient(x0 + w * 0.35, y0 + w * 0.28, w * 0.04, x0 + w * 0.5, y0 + w * 0.5, w * 0.7);
+  hg.addColorStop(0, 'rgba(255,255,255,0.55)');
+  hg.addColorStop(1, 'rgba(255,255,255,0)');
+  roundRectPath(ctx, x0, y0, w, w, rad);
+  ctx.fillStyle = hg;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, s * 0.02);
+  ctx.strokeStyle = 'rgba(20,12,40,0.45)';
+  roundRectPath(ctx, x0, y0, w, w, rad);
+  ctx.stroke();
+  shapePath(ctx, def.shape, x0 + w / 2, y0 + w / 2, w * 0.27);
+  ctx.fillStyle = GLYPH;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBoard() {
+  const W = boardCv.width, H = boardCv.height;
+  bg.save();
+  const grad = bg.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#1a1340');
+  grad.addColorStop(1, '#0d0a1f');
+  bg.fillStyle = grad;
+  bg.fillRect(0, 0, W, H);
+
+  bg.strokeStyle = 'rgba(180,160,255,0.08)';
+  bg.lineWidth = 1;
+  for (let c = 1; c < COLS; c++) {
+    bg.beginPath(); bg.moveTo(c * CELL, 0); bg.lineTo(c * CELL, H); bg.stroke();
+  }
+  for (let r = 1; r < ROWS; r++) {
+    bg.beginPath(); bg.moveTo(0, r * CELL); bg.lineTo(W, r * CELL); bg.stroke();
+  }
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (board[r][c]) drawTile(bg, c * CELL, r * CELL, CELL, board[r][c]);
+    }
+  }
+
+  if (piece && state !== 'over') {
+    if (state === 'playing') {
+      let gr = piece.row;
+      while (free(piece.col, gr + 1)) gr++;
+      if (gr > piece.row) {
+        const pad = CELL * 0.09, w = CELL - pad * 2;
+        bg.save();
+        bg.globalAlpha = 0.6;
+        bg.setLineDash([7, 6]);
+        bg.strokeStyle = COLORS[piece.color].fill;
+        bg.lineWidth = 2;
+        roundRectPath(bg, piece.col * CELL + pad, gr * CELL + pad, w, w, w * 0.28);
+        bg.stroke();
+        bg.restore();
+      }
+    }
+    drawTile(bg, piece.col * CELL, piece.row * CELL, CELL, piece.color, 1, true);
+  }
+
+  for (const e of effects) {
+    if (e.t < 0) continue;
+    if (e.kind === 'flash') {
+      const a = 1 - e.t / e.dur;
+      for (const { r, c } of e.cells) {
+        const pad = CELL * 0.09, w = CELL - pad * 2;
+        bg.fillStyle = 'rgba(255,255,255,' + (a * 0.8).toFixed(3) + ')';
+        roundRectPath(bg, c * CELL + pad, r * CELL + pad, w, w, w * 0.28);
+        bg.fill();
+      }
+    } else if (e.kind === 'text') {
+      const p = e.t / e.dur;
+      bg.save();
+      bg.globalAlpha = 1 - p;
+      bg.fillStyle = '#ffe9a8';
+      bg.font = 'bold 34px system-ui, sans-serif';
+      bg.textAlign = 'center';
+      bg.fillText(e.text, e.x * CELL + CELL / 2, e.y * CELL + CELL / 2 - p * 60);
+      bg.restore();
+    }
+  }
+
+  if (state !== 'playing') {
+    bg.fillStyle = 'rgba(8,5,20,0.66)';
+    bg.fillRect(0, 0, W, H);
+    let title = '', sub = '';
+    if (state === 'idle') { title = 'LANTERN SHIFT'; sub = 'Press Start to begin'; }
+    else if (state === 'paused') { title = 'PAUSED'; sub = 'Press Start or Pause to resume'; }
+    else if (state === 'over') { title = 'GAME OVER'; sub = 'Score ' + score + ' · press Start'; }
+    bg.fillStyle = '#ffe9a8';
+    bg.textAlign = 'center';
+    bg.font = 'bold 44px system-ui, sans-serif';
+    bg.fillText(title, W / 2, H / 2 - 10);
+    bg.font = '20px system-ui, sans-serif';
+    bg.fillStyle = '#d9d0f5';
+    bg.fillText(sub, W / 2, H / 2 + 30);
+  }
+  bg.restore();
+}
+
+function drawNext() {
+  ng.fillStyle = '#120d26';
+  ng.fillRect(0, 0, 120, 120);
+  drawTile(ng, 8, 8, 104, next);
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('best').textContent = best;
+  document.getElementById('last').textContent = lastChain;
+  document.getElementById('btnPause').textContent = state === 'paused' ? 'Resume' : 'Pause';
+  document.getElementById('btnMute').textContent = muted ? 'Unmute' : 'Mute';
+  drawNext();
+}
+
+// Legend: each colour with its shape.
+(function buildLegend() {
+  const legend = document.getElementById('legend');
+  for (const name of COLOR_NAMES) {
+    const row = document.createElement('div');
+    row.className = 'lg';
+    const cv = document.createElement('canvas');
+    cv.width = 40; cv.height = 40;
+    drawTile(cv.getContext('2d'), 0, 0, 40, name);
+    const label = document.createElement('span');
+    label.textContent = name + ' · ' + COLORS[name].shape;
+    row.append(cv, label);
+    legend.append(row);
+  }
+})();
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, Math.min(64, now - last));
+  last = now;
+  update(dt);
+  drawBoard();
+  requestAnimationFrame(frame);
+}
+
+/* ============================================================
+   Input: keyboard, on-screen buttons (with hold-to-repeat)
+   ============================================================ */
+const KEYS = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down',
+  ' ': 'drop', Spacebar: 'drop',
+  p: 'pause', P: 'pause', m: 'mute', M: 'mute',
+  r: 'restart', R: 'restart', Enter: 'start'
+};
+window.addEventListener('keydown', e => {
+  const a = KEYS[e.key];
+  if (!a) return;
+  e.preventDefault();
+  if (e.repeat && (a === 'drop' || a === 'pause' || a === 'mute' || a === 'restart' || a === 'start')) return;
+  act(a);
+});
+
+document.querySelectorAll('button[data-act]').forEach(btn => {
+  const a = btn.dataset.act;
+  const hold = btn.hasAttribute('data-hold');
+  let t1 = null, t2 = null;
+  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; };
+  btn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    btn.blur();
+    act(a);
+    if (hold) t1 = setTimeout(() => { t2 = setInterval(() => act(a), 90); }, 220);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'playing') togglePause();
+});
+
+updateHUD();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

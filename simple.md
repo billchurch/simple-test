@@ -38,6 +38,24 @@ Same prompt, checkpoint, context, and 8,192-token reply cap. Three fresh high-th
 - [View source run 2](https://billchurch.github.io/simple-test/pi-thinking/2/source.html.txt) · 221.48 s · 19,182 output tokens, including 5,353 reasoning.
 - [Play run 3](https://billchurch.github.io/simple-test/pi-thinking/3/) · 230.47 s · 18,535 output tokens, including 7,336 reasoning.
 
+## Haiku and Luna follow-up
+
+Three fresh Claude Code Haiku 5.5 and Codex GPT-6 Luna sessions used the exact same prompt and the same isolation and browser checks. All six launched together. The Sonnet and Sol rows are the earlier baseline.
+
+| Model | Median wall time (s) | Median output tokens | Median reasoning tokens | Clean starts | Resolver | Timed FM | Mobile fit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sonnet 5.5 | 64.36 | 10,361 | 1,936 | 3/3 | 3/3 | 3/3 | 2/3 |
+| Haiku 5.5 | 181.70 | 45,295 | 33,368 | 3/3 | 3/3 | 3/3 | 2/3 |
+| GPT-6.2 Sol | 162.84 | 7,690 | 154 | 3/3 | 3/3 | 3/3 | 3/3 |
+| GPT-6 Luna | 108.70 | 5,613 | 290 | 2/3 | 3/3 | 2/3 | 3/3 |
+
+- Haiku 5.5 · [Play run 1](https://billchurch.github.io/simple-test/haiku/1/) · 175.37 s · 42,932 output tokens · 31,588 reasoning tokens.
+- Haiku 5.5 · [Play run 2](https://billchurch.github.io/simple-test/haiku/2/) · 181.70 s · 45,295 output tokens · 33,368 reasoning tokens.
+- Haiku 5.5 · [Play run 3](https://billchurch.github.io/simple-test/haiku/3/) · 220.36 s · 54,160 output tokens · 39,642 reasoning tokens.
+- GPT-6 Luna · [Play run 1](https://billchurch.github.io/simple-test/luna/1/) · 131.25 s · 6,875 output tokens · 544 reasoning tokens.
+- GPT-6 Luna · [Play run 2](https://billchurch.github.io/simple-test/luna/2/) · 108.70 s · 5,613 output tokens · 290 reasoning tokens.
+- GPT-6 Luna · [View source run 3](https://billchurch.github.io/simple-test/luna/3/source.html.txt) · 94.75 s · 4,783 output tokens · 200 reasoning tokens.
+
 ## Exact prompt
 
 ```text
